@@ -22,16 +22,20 @@ pub struct PrintOptions {
     pub links: bool,
     /// Repeat the column headings and timescale on every page.
     pub header_every_page: bool,
+    pub rows_per_page:usize,
+    pub break_phases:bool,
 }
 
 impl Default for PrintOptions {
     fn default() -> Self {
-        PrintOptions { paper: Paper::Letter, landscape: true, range: None, links: true, header_every_page: true }
+        PrintOptions { paper: Paper::Letter, landscape: true, range: None, links: true, header_every_page: true, rows_per_page:0, break_phases:false }
     }
 }
 
 #[derive(Clone, Debug)]
 pub struct PrintDlg {
+    pub page:usize,
+    pub preview:bool,
     pub opts: PrintOptions,
     pub whole: bool,
     pub from: String,
@@ -139,6 +143,44 @@ fn diamond(pg: &mut Page, cx: f32, cy: f32, r: f32, fill: Rgb) {
 
 /// Lay the view out on pages and return the PDF.
 pub fn print_pdf(app: &ProjectFcgApp, o: &PrintOptions) -> Vec<u8> {
+    crate::pdf::write(&draw_pages(app,o,None), &app.project.title)
+}
+
+pub fn page_ranges(app: &ProjectFcgApp, o: &PrintOptions, rows: &[DisplayRow]) -> Vec<std::ops::Range<usize>> {
+    let (pw, ph) = o.paper.size();
+    let h = if o.landscape { pw } else { ph };
+    let mut chunks = vec![];
+    let mut first = 0;
+    loop {
+        let top = if first == 0 || o.header_every_page {
+            MARGIN + TITLE_H + HEAD_H
+        } else {
+            MARGIN + 8.
+        };
+        let mut n = ((h - MARGIN - FOOT_H - top) / ROW_H).floor().max(1.) as usize;
+        if o.rows_per_page > 0 {
+            n = n.min(o.rows_per_page);
+        }
+        let mut end = (first + n).min(rows.len());
+        if o.break_phases {
+            // The project summary is a preamble to the first phase.
+            let start = first + 1 + usize::from(matches!(rows.get(first), Some(DisplayRow::ProjectSummary)));
+            end = (start..end)
+                .find(|&i| {
+                    matches!(rows[i], DisplayRow::Task(r)
+                if app.project.tasks[r].outline_level == 1 && app.project.tasks[r].calc.is_summary)
+                })
+                .unwrap_or(end);
+        }
+        chunks.push(first..end);
+        if end == rows.len() {
+            return chunks;
+        }
+        first = end;
+    }
+}
+
+fn draw_pages(app:&ProjectFcgApp,o:&PrintOptions,mut preview:Option<(&mut egui::Ui,usize)>)->Vec<Page>{
     let (pw, ph) = o.paper.size();
     let (w, h) = if o.landscape { (ph, pw) } else { (pw, ph) };
     let p = &app.project;
@@ -163,17 +205,7 @@ pub fn print_pdf(app: &ProjectFcgApp, o: &PrintOptions) -> Vec<u8> {
 
     let body_top_first = MARGIN + TITLE_H + HEAD_H;
     let body_top = if o.header_every_page { body_top_first } else { MARGIN + 8.0 };
-    let body_bottom = h - MARGIN - FOOT_H;
-    let per_first = (((body_bottom - body_top_first) / ROW_H).floor() as usize).max(1);
-    let per_page = (((body_bottom - if o.header_every_page { body_top_first } else { body_top }) / ROW_H).floor() as usize).max(1);
-    // rows → pages
-    let mut chunks: Vec<std::ops::Range<usize>> = vec![];
-    let mut k = 0;
-    while k < rows.len() || chunks.is_empty() {
-        let n = if chunks.is_empty() { per_first } else { per_page };
-        chunks.push(k..(k + n).min(rows.len()));
-        k += n;
-    }
+    let chunks=page_ranges(app,o,&rows);
     let npages = chunks.len();
     let printed = chrono::Local::now().naive_local();
     let fmt = &p.format;
@@ -181,6 +213,10 @@ pub fn print_pdf(app: &ProjectFcgApp, o: &PrintOptions) -> Vec<u8> {
     let mut pages = vec![];
     for (pi, chunk) in chunks.iter().enumerate() {
         let mut pg = Page::new(w, h);
+        if let Some((ui,page))=&mut preview{
+            if pi+1!=*page{continue}
+            pg.preview(ui,(ui.available_width()/w).min(490./h));
+        }
         let first = pi == 0;
         // title block
         if first || o.header_every_page {
@@ -299,7 +335,7 @@ pub fn print_pdf(app: &ProjectFcgApp, o: &PrintOptions) -> Vec<u8> {
                             ColumnId::Start => gr.start.map(|d| fmt.layout.date_format.format(d)).unwrap_or_default(),
                             ColumnId::Finish => gr.finish.map(|d| fmt.layout.date_format.format(d)).unwrap_or_default(),
                             ColumnId::Work => p.format_duration_minutes(gr.work, crate::duration::DurUnit::Hour),
-                            ColumnId::Cost => crate::resources::fmt_money(gr.cost, &p.settings.currency_symbol),
+                            ColumnId::Cost => p.settings.money(gr.cost),
                             _ => String::new(),
                         };
                         pg.text(x + 3.0, base, &fit_text(&text, Font::Bold, FONT, cw - 6.0), Font::Bold, FONT, Rgb::BLACK);
@@ -389,20 +425,21 @@ pub fn print_pdf(app: &ProjectFcgApp, o: &PrintOptions) -> Vec<u8> {
             }
         }
         // frame and column rules
-        pg.rect_stroke(tx0, btop - if first || o.header_every_page { HEAD_H } else { 0.0 }, cx1 - tx0, bbot - btop + if first || o.header_every_page { HEAD_H } else { 0.0 }, Rgb(150, 152, 160), 0.6);
+        let frame_top = btop - if first || o.header_every_page { HEAD_H } else { 0.0 };
+        pg.rect_stroke(tx0, frame_top, cx1 - tx0, bbot - frame_top, Rgb(150, 152, 160), 0.6);
         let mut x = tx0 + 22.0;
         for (_, cw) in &cols {
-            pg.line(x, btop - HEAD_H.min(btop), x, bbot, GRID, 0.4);
+            pg.line(x, frame_top, x, bbot, GRID, 0.4);
             x += cw;
         }
-        pg.line(cx0 - 2.0, btop - if first || o.header_every_page { HEAD_H } else { 0.0 }, cx0 - 2.0, bbot, Rgb(150, 152, 160), 0.6);
+        pg.line(cx0 - 2.0, frame_top, cx0 - 2.0, bbot, Rgb(150, 152, 160), 0.6);
         // footer
         let foot = format!("Page {} of {npages}", pi + 1);
         pg.text_right(w - MARGIN, h - MARGIN, &foot, Font::Regular, 7.5, DIM);
         pg.text(MARGIN, h - MARGIN, &format!("Printed {} · ProjectFCG {}", crate::model::fmt_datetime(printed), env!("CARGO_PKG_VERSION")), Font::Regular, 7.5, DIM);
         pages.push(pg);
     }
-    crate::pdf::write(&pages, &p.title)
+    pages
 }
 
 /// Open a file with the desktop's default app (a PDF viewer, to print).
@@ -425,7 +462,7 @@ impl ProjectFcgApp {
         let (s, f) = self.project_span();
         let (a, b) = opts.range.unwrap_or((s.date(), f.date()));
         let day = |d: NaiveDate| crate::model::fmt_date(d.and_time(chrono::NaiveTime::MIN));
-        self.dialogs.print = Some(PrintDlg { whole: opts.range.is_none(), from: day(a), to: day(b), opts, error: None });
+        self.dialogs.print = Some(PrintDlg { page:1, preview:false, whole: opts.range.is_none(), from: day(a), to: day(b), opts, error: None });
     }
 
     /// Write the PDF and open it in the system viewer, from where it prints.
@@ -452,13 +489,8 @@ pub fn show_dialog(app: &mut ProjectFcgApp, ctx: &egui::Context) {
     let Some(mut st) = app.dialogs.print.take() else { return };
     let fallback = app.project.start.date();
     let (mut print, mut save, mut cancel) = (false, false, false);
-    let pages = {
-        let (pw, ph) = st.opts.paper.size();
-        let h = if st.opts.landscape { pw } else { ph };
-        let per = ((h - 2.0 * MARGIN - FOOT_H - TITLE_H - HEAD_H) / ROW_H).floor().max(1.0) as usize;
-        app.display_rows().len().div_ceil(per).max(1)
-    };
-    let keys = modal(ctx, "print", "Print", 440.0, |ui| {
+    let keys = modal(ctx, "print", "Print", if st.preview{(ctx.content_rect().width()-48.).clamp(300.,810.)}else{440.}, |ui| {
+        egui::ScrollArea::vertical().max_height((ctx.content_rect().height()-160.).max(140.)).show(ui,|ui|{
         egui::Grid::new("print_grid").num_columns(2).spacing([12.0, 8.0]).show(ui, |ui| {
             ui.label("Paper:");
             egui::ComboBox::from_id_salt("print_paper").selected_text(st.opts.paper.label()).show_ui(ui, |ui| {
@@ -490,7 +522,28 @@ pub fn show_dialog(app: &mut ProjectFcgApp, ctx: &egui::Context) {
             });
             ui.end_row();
         });
-        ui.label(RichText::new(format!("The view as it is (filter, groups, collapsed rows) on about {pages} page{}. The sheet's first columns print beside the chart.", if pages == 1 { "" } else { "s" })).size(11.0).color(pal().text_dim));
+        ui.horizontal_wrapped(|ui|{
+            ui.label("Rows per page");
+            ui.add(egui::DragValue::new(&mut st.opts.rows_per_page).range(0..=100));
+            ui.weak("0 = fit paper");
+            ui.checkbox(&mut st.opts.break_phases,"New page per phase");
+        });
+        let pages=page_ranges(app,&st.opts,&app.display_rows()).len();
+        st.page=st.page.clamp(1,pages);
+        ui.horizontal(|ui|{
+            ui.checkbox(&mut st.preview,"Preview");
+            if ui.add_enabled(st.page>1,egui::Button::new("Previous")).clicked(){st.page-=1}
+            ui.label(format!("Page {} of {pages}",st.page));
+            if ui.add_enabled(st.page<pages,egui::Button::new("Next")).clicked(){st.page+=1}
+        });
+        if st.preview{
+            let mut o=st.opts.clone();
+            let dates=|text:&str|crate::model::parse_date(text,chrono::NaiveTime::MIN).ok().map(|d|d.date());
+            o.range=if st.whole{None}else{dates(&st.from).zip(dates(&st.to)).filter(|(a,b)|a<=b)};
+            if st.whole||o.range.is_some(){draw_pages(app,&o,Some((ui,st.page)));}
+            else{ui.colored_label(pal().warn,"Enter a valid date range.");}
+        }
+        });
         if let Some(e) = &st.error {
             ui.colored_label(pal().warn, e);
         }

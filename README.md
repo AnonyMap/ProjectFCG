@@ -116,7 +116,7 @@ Open [the software release sample](https://anonymap.github.io/ProjectFCG/?sample
 
 - **Finish by** shows the percentage of trials that deliver by the end of your chosen day. **P80** is the earliest date by which at least 80% finish. Hover over the histogram for counts and cumulative percentages.
 - Start with 1,000 trials and seed 42. Rerun with **Include linked risks** off to compare the same duration draws. The sample gives a P80 of January 21, 2027 with risks and January 12 without them.
-- Under **Task estimates**, set a low and high percentage of remaining duration. The planned value is the most likely point in a triangular distribution. The defaults are 90% and 125%. Set both to 100% for a fixed estimate. Custom ranges are saved in the plan and support Undo. Running trials leaves the plan unchanged.
+- Under **Task estimates**, set a low and high percentage of remaining duration. The planned value is the most likely point in a triangular distribution. The defaults are 90% and 125%. Set both to 100% for a fixed estimate. Custom ranges are saved in the plan. Each drag adds one Undo step. Running trials leaves the plan unchanged.
 - Each eligible task varies independently. Each open risk with a positive schedule impact is sampled once per trial using its probability or likelihood. The full delay applies to each linked eligible task. Opportunities shorten work and issues are certain. Closed and realized events are excluded. Keep these impacts out of the duration ranges to avoid counting them twice.
 - The forecast uses start-scheduled projects, existing calendars, dependencies and leveling delays. It does not rerun resource leveling. The event comparison shows an association in the simulated trials. A rare event can have too few observations to give a reliable difference.
 
@@ -126,6 +126,29 @@ Open [the software release sample](https://anonymap.github.io/ProjectFCG/?sample
 - **Cash Flow** and **Capacity** show monthly costs and resource demand for up to ten years. Capacity is also on the Resource tab. **Portfolio** compares top-level phases or inserted projects. **Executive Report** summarizes status and priority actions. Copy a report into a status update without creating a file.
 - **Project ▸ Scenarios** stores named copies in your ProjectFCG file. Compare the sample’s *Quality-first release* against the current schedule. Restoring a scenario is undoable and preserves the change register and other scenarios.
 - **Project ▸ Change Register** tracks requests, owners, dates, scope and budget or schedule impacts. Try the sample request for a second performance test environment. Approving a request records the decision. Apply the scheduling changes separately.
+
+### Working with several plans
+
+- On desktop, choose **File ▸ New Tab**, then **Open** in the blank tab. Each plan keeps its own edits, undo history and recovery copy. If you move an open file, its old path stays reserved by that tab. AutoSave pauses when the file is missing or another tab owns the destination. Use **Save As** to choose a new path. In the web app, open another browser tab.
+- **File ▸ Version History** on desktop lets you compare saved versions and available recovery copies with the current plan. Open a copy in a new tab and save it under a new name to keep both.
+- **View ▸ Workspace Layouts** saves the view, columns and widths, zoom, sort order, outline and timeline settings, and standard filter under a name. Resource-specific and custom filters stay out of saved layouts.
+- **File ▸ Custom Shortcuts** assigns an unused Ctrl+Shift letter (Command+Shift on Mac) to a command. The web app offers a smaller set of shortcuts to avoid browser commands. Layouts, shortcuts and report templates are personal preferences.
+
+### Editing a block of cells
+
+Select a task cell and extend the selection with Shift+click or Shift+arrow keys. **Ctrl+D** fills the selected editable columns down from the first selected row. **Ctrl+C** copies a cell range as tab-separated text, including a vertical range in one column. Ctrl+click adds cells in the same column. Ctrl+click in another column starts a new selection. To copy whole tasks with their internal links, select the row headers. Whole-task pastes stay within the source plan because task IDs and resource IDs are local to each plan. To transfer values between plans, copy a range of cells. To combine schedules, use **Insert Project**.
+
+**Ctrl+X** cuts a cell range without removing the task rows. Cleared cells return to their defaults. If any column cannot be cleared, the whole block stays unchanged. Use the row headers to select entire tasks.
+
+Use **Ctrl+V** to paste a spreadsheet block starting at the selection’s upper left. A single pasted row repeats across the selected rows. Clear sorting, grouping and filters before pasting extra rows at the bottom. If a value fails validation, the whole paste is cancelled. Undo reverses the block in one step.
+
+### Sharing a schedule
+
+- **File ▸ Open** reads the first worksheet of an Excel workbook (`.xlsx`) into an unsaved plan. Use **Export Excel** in the File tab’s Share group for a starter workbook. Include a `Name` or `Task Name` column. Individual names can be blank. Use durations like `2d`, completion values from 0 to 100 and one-based task row numbers in `Predecessors`. Keep the task rows consecutive and number the optional ID column from 1 in order. Exports include the project’s minutes per day, minutes per week and days per month. Keep these settings consistent across rows. Durations and dependency lags that would lose precision are written in minutes. The scheduler calculates finish dates before applying progress. Keep the native project file for board links, resources, calendars, baselines and other data outside the task table.
+- **Export Calendar** creates an `.ics` file with active, non-summary tasks in local time. Split work exports as separate events around each pause. Ordinary saves, project title edits and date changes preserve event IDs. **Open copy** in Version History and **Save As** to a different path give the new plan its own IDs. If you move a file outside the app, reopen the moved file to keep its IDs. In browsers that download files, use **Save** for ongoing updates and **Save As** for a separate copy. Reimporting identical source files keeps the same IDs. A changed external file starts a new set of IDs, so use the native project for ongoing calendar exports. How repeat imports are handled depends on your calendar app. **Milestone Timeline** creates an SVG for presentations with milestones and tasks added to the timeline.
+- **Reports ▸ Report Templates** lets you save a heading and a choice of executive, portfolio, cash flow, capacity and schedule health sections. Generate the report again to pick up changes to the active plan.
+- **File ▸ Options** controls currency placement, decimal places, thousands grouping and custom number precision for this project.
+- In **File ▸ Print**, turn on **Preview** to page through the PDF layout. Set **Rows per page** or choose **New page per phase**. Preview fonts can differ slightly from the PDF.
 
 ### Search
 

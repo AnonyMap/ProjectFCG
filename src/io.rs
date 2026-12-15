@@ -36,6 +36,14 @@ pub fn to_json(p: &Project) -> Result<String, String> {
     serde_json::to_string_pretty(&env).map_err(|e| e.to_string())
 }
 
+/// A repeatable event namespace for formats without a stored ProjectFCG ID.
+/// Hash the source once on import. Subsequent native saves persist the ID.
+pub(crate) fn imported_calendar_id(bytes: &[u8]) -> u64 {
+    bytes.iter().fold(0xcbf29ce484222325u64, |v, &b| {
+        (v ^ u64::from(b)).wrapping_mul(0x100000001b3)
+    }).max(1)
+}
+
 pub fn from_json(text: &str) -> Result<Project, String> {
     let env: FileEnvelope =
         serde_json::from_str(text).map_err(|e| format!("Not a valid ProjectFCG file: {e}"))?;
@@ -49,6 +57,10 @@ pub fn from_json(text: &str) -> Result<Project, String> {
         ));
     }
     let mut p = env.project;
+    // Reopening an older file before its next save must give the same IDs.
+    if p.calendar_id == 0 {
+        p.calendar_id = imported_calendar_id(text.as_bytes());
+    }
     // a hand-edited or damaged file: values into range, unique IDs
     p.sanitize();
     p.restore_summary_overheads();

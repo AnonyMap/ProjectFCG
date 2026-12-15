@@ -3,6 +3,7 @@
 use egui::{Key, Modifiers};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(serde::Serialize,serde::Deserialize)]
 pub enum Filter {
     AllTasks,
     Critical,
@@ -423,7 +424,7 @@ pub const SHORTCUT_HELP: &[(&str, &str)] = &[
     ("Ctrl+P", "Print (or save as PDF)"),
     ("F12", "Save As"),
     ("Ctrl+Z / Ctrl+Y", "Undo / Redo"),
-    ("Ctrl+X / C / V", "Cut / Copy / Paste tasks"),
+    ("Ctrl+X / C / V", "Cut / Copy / Paste tasks or cells"),
     ("Insert", "Insert new task above selection"),
     ("Delete / Ctrl+-", "Delete selected tasks"),
     ("Ctrl+Delete", "Reset selected field"),

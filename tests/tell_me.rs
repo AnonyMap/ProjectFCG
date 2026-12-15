@@ -256,7 +256,10 @@ fn every_action_runs_without_trouble() {
         h.frame(vec![]);
         h.frame(vec![]);
         // (New starts an empty plan; the rest keep the sample's tasks)
-        if !["new", "delete_task", "cut", "agile_sample"].contains(&act.id) {
+        if act.id == "new_tab" {
+            assert!(h.app.project.tasks.is_empty());
+            assert_eq!(h.app.workspace.tabs[0].project.tasks.len(), 18);
+        } else if !["new", "delete_task", "cut", "agile_sample"].contains(&act.id) {
             assert!(h.app.project.tasks.len() >= 17, "{} left {} tasks", act.id, h.app.project.tasks.len());
         }
     }

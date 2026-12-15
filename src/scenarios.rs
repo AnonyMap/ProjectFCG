@@ -194,6 +194,7 @@ pub fn restore_scenario(app: &mut crate::app::ProjectFcgApp, id: u32) -> Option<
         }
     };
     let planning = app.project.planning.clone();
+    restored.calendar_id = app.project.calendar_id;
     restored.planning = planning;
     app.edit_project("Restore Scenario", move |p| {
         *p = restored;
@@ -524,7 +525,7 @@ pub fn show(app: &mut crate::app::ProjectFcgApp, ctx: &egui::Context, changes: b
             .iter()
             .find(|s| s.id == id)
             .and_then(|s| crate::io::from_json(&s.snapshot).ok())
-            .map(|saved| app.project.compare_project(&saved))
+            .map(|saved| app.compare_scheduled(&saved))
             .unwrap_or_else(|| "The scenario snapshot could not be read.".into());
         app.scenarios.compare_text = Some(result);
     }

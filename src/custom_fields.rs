@@ -127,13 +127,13 @@ impl Project {
         let df = self.format.layout.date_format;
         match (self.custom_value(row, f), f.kind) {
             (Some(CustomValue::Text(s)), _) => s.clone(),
-            (Some(CustomValue::Number(v)), _) => crate::duration::fmt_num(*v),
-            (Some(CustomValue::Cost(v)), _) => crate::resources::fmt_money(*v, &self.settings.currency_symbol),
+            (Some(CustomValue::Number(v)), _) => self.settings.number(*v),
+            (Some(CustomValue::Cost(v)), _) => self.settings.money(*v),
             (Some(CustomValue::Flag(b)), _) => if *b { "Yes" } else { "No" }.into(),
             (Some(CustomValue::Date(d)), _) => df.format(*d),
             (None, FieldKind::Text) => String::new(),
             (None, FieldKind::Number) => "0".into(),
-            (None, FieldKind::Cost) => crate::resources::fmt_money(0.0, &self.settings.currency_symbol),
+            (None, FieldKind::Cost) => self.settings.money(0.0),
             (None, FieldKind::Flag) => "No".into(),
             (None, FieldKind::Date) => "NA".into(),
         }

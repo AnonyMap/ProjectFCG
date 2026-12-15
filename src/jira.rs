@@ -31,6 +31,13 @@ pub fn parse_csv(text: &str) -> Vec<Vec<String>> {
     // Excel in some locales writes ';'-separated files: sniff the header.
     let first = text.lines().next().unwrap_or("");
     let sep = if first.matches(';').count() > first.matches(',').count() { ';' } else { ',' };
+    parse_delimited(text, sep, true)
+}
+
+/// Shared parser for file imports and pasted spreadsheet ranges. Clipboard
+/// text preserves blank rows and literal apostrophes.
+pub(crate) fn parse_delimited(text: &str, sep: char, csv: bool) -> Vec<Vec<String>> {
+    let cell = |s| if csv {unsafe_cell(s)} else {s};
     let mut rows = vec![];
     let mut row: Vec<String> = vec![];
     let mut field = String::new();
@@ -52,11 +59,11 @@ pub fn parse_csv(text: &str) -> Vec<Vec<String>> {
         }
         match c {
             '"' if field.is_empty() => quoted = true,
-            c if c == sep => row.push(unsafe_cell(std::mem::take(&mut field))),
+            c if c == sep => row.push(cell(std::mem::take(&mut field))),
             '\r' => {}
             '\n' => {
-                row.push(unsafe_cell(std::mem::take(&mut field)));
-                if !(row.len() == 1 && row[0].is_empty()) {
+                row.push(cell(std::mem::take(&mut field)));
+                if !csv || !(row.len() == 1 && row[0].is_empty()) {
                     rows.push(std::mem::take(&mut row));
                 } else {
                     row.clear();
@@ -66,7 +73,7 @@ pub fn parse_csv(text: &str) -> Vec<Vec<String>> {
         }
     }
     if !field.is_empty() || !row.is_empty() {
-        row.push(unsafe_cell(field));
+        row.push(cell(field));
         rows.push(row);
     }
     rows

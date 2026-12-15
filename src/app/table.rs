@@ -119,40 +119,50 @@ pub fn show(app: &mut ProjectFcgApp, ui: &mut egui::Ui, rect: Rect, rows: &[Disp
                     if !app.commit_edit() {
                         return;
                     }
-                    if let Some(k) = col {
-                        app.active_col = k;
-                    }
-                    // the row header selects whole rows; a cell selects cells
-                    app.row_selected = col.is_none();
+                    let previous = app.active_col;
+                    let first = app.workspace.first_col.unwrap_or(previous);
+                    let same_kind = app.row_selected == col.is_none();
                     let uid = match r {
                         RowRef::Task(u) => Some(u),
                         RowRef::Blank => None,
                     };
-                    if secondary {
-                        if let Some(u) = uid {
-                            if !app.selected.contains(&u) {
+                    let inside = same_kind && uid.is_some_and(|u| app.selected.contains(&u))
+                        && col.is_none_or(|k| (first.min(previous)..=first.max(previous)).contains(&k));
+                    // Preserve both ends when opening the selected block's context menu.
+                    if !(secondary && inside) {
+                        app.row_selected = col.is_none();
+                        app.active_col = col.unwrap_or(previous);
+                        if secondary {
+                            // Outside the range, open the ordinary task menu.
+                            app.select_single(r);
+                        } else if mods.ctrl || mods.command {
+                            // A selection has one column span. Crossing into a different
+                            // column starts a new selection instead of moving prior cells.
+                            if !same_kind || col.is_some_and(|k| k != previous || first != previous) {
                                 app.select_single(r);
+                            } else if let Some(u) = uid {
+                                if let Some(pos) = app.selected.iter().position(|&x| x == u) {
+                                    if app.selected.len() > 1 {
+                                        app.selected.remove(pos);
+                                    }
+                                    app.active_row = RowRef::Task(*app.selected.last().unwrap());
+                                } else {
+                                    app.selected.push(u);
+                                    app.active_row = r;
+                                }
                             }
-                            app.active_row = r;
-                        }
-                    } else if mods.ctrl || mods.command {
-                        if let Some(u) = uid {
-                            if let Some(pos) = app.selected.iter().position(|&x| x == u) {
-                                app.selected.remove(pos);
-                            } else {
-                                app.selected.push(u);
+                            app.workspace.first_col = col;
+                        } else if mods.shift {
+                            app.workspace.first_col = col.map(|_| first);
+                            if let (Some(u), Some(a)) = (uid, app.anchor) {
+                                select_range(app, rows, a, u);
+                                app.active_row = r;
                             }
-                            app.active_row = r;
-                        }
-                    } else if mods.shift {
-                        if let (Some(u), Some(a)) = (uid, app.anchor) {
-                            select_range(app, rows, a, u);
-                            app.active_row = r;
-                        }
-                    } else {
-                        app.select_single(r);
-                        if was_active && col.is_some() {
-                            app.begin_edit(None);
+                        } else {
+                            app.select_single(r);
+                            if was_active && col.is_some() {
+                                app.begin_edit(None);
+                            }
                         }
                     }
                 }
@@ -161,8 +171,11 @@ pub fn show(app: &mut ProjectFcgApp, ui: &mut egui::Ui, rect: Rect, rows: &[Disp
     } else if body_resp.dragged() {
         // drag-select rows
         if let (Some(start), Some(cur)) = (ui.input(|i| i.pointer.press_origin()), body_resp.interact_pointer_pos()) {
-            let (d0, _) = hit(start);
-            let (d1, _) = hit(cur);
+            let (d0, first) = hit(start);
+            let (d1, last) = hit(cur);
+            app.row_selected = first.is_none();
+            app.workspace.first_col = first;
+            if let (Some(_),Some(k))=(first,last){app.active_col=k;}
             if let (Some(RowRef::Task(a)), Some(RowRef::Task(b))) = (row_ref_of(d0, app), row_ref_of(d1.min(rows.len().saturating_sub(1)), app)) {
                 select_range(app, rows, a, b);
                 app.active_row = RowRef::Task(b);
@@ -212,7 +225,10 @@ pub fn show(app: &mut ProjectFcgApp, ui: &mut egui::Ui, rect: Rect, rows: &[Disp
             body_painter.rect_filled(row_rect, 0.0, pal().tint);
         }
         if is_sel {
-            body_painter.rect_filled(row_rect, 0.0, pal().selected_row);
+            if let Some(a)=app.workspace.first_col.filter(|&a|a<app.columns.len() && app.active_col<app.columns.len()) {
+                let r=Rect::from_min_max(pos2(lay.col_x[a.min(app.active_col)],y),pos2(lay.col_x[a.max(app.active_col)+1],y+row_h()));
+                cell_painter.rect_filled(r,0.,pal().selected_row);
+            } else {body_painter.rect_filled(row_rect, 0.0, pal().selected_row);}
         } else if let Some(DisplayRow::Task(i)) = disp {
             // View ▸ Highlight
             if app.view.highlight != super::commands::Filter::AllTasks
@@ -658,7 +674,7 @@ fn paint_group_cell(app: &ProjectFcgApp, p: &Painter, cell: Rect, g: &super::fil
         ColumnId::Start | ColumnId::EarlyStart => opt(g.start),
         ColumnId::Finish | ColumnId::EarlyFinish => opt(g.finish),
         ColumnId::Work => proj.format_duration_minutes(g.work, crate::duration::DurUnit::Hour),
-        ColumnId::Cost => crate::resources::fmt_money(g.cost, &proj.settings.currency_symbol),
+        ColumnId::Cost => proj.settings.money(g.cost),
         ColumnId::PercentComplete => format!("{}%", g.percent_complete.round()),
         _ => String::new(),
     };
@@ -731,6 +747,7 @@ fn paint_header(app: &mut ProjectFcgApp, ui: &mut egui::Ui, painter: &Painter, r
             ui.menu_button("Insert Column", |ui| {
                 let present: Vec<_> = app.columns.iter().map(|s| s.id).collect();
                 if let Some(c) = super::columns::insert_column_menu(ui, &present, &app.project, app.prefs.experimental.system_diagram) {
+                    app.workspace.first_col = None;
                     app.columns.insert(k, super::ColumnState { id: c, width: c.default_width() });
                     ui.close();
                 }
@@ -739,6 +756,7 @@ fn paint_header(app: &mut ProjectFcgApp, ui: &mut egui::Ui, painter: &Painter, r
                 .add_enabled(app.columns.len() > 1 && id != ColumnId::Name, egui::Button::new("Hide Column"))
                 .clicked()
             {
+                app.workspace.first_col = None;
                 app.columns.remove(k);
                 app.active_col = app.active_col.min(app.columns.len() - 1);
                 ui.close();
@@ -912,12 +930,17 @@ pub fn task_context_menu(app: &mut ProjectFcgApp, ui: &mut egui::Ui) {
         }
     };
     let has_task = app.active_index().is_some();
-    run(app, ui, "Cut Task", Command::Cut, has_task);
-    run(app, ui, "Copy Task", Command::Copy, has_task);
-    run(app, ui, "Paste", Command::Paste, !app.clipboard.is_empty());
+    let block = app.block_selected();
+    run(app, ui, if block { "Cut Cells" } else { "Cut Task" }, Command::Cut, has_task);
+    run(app, ui, if block { "Copy Cells" } else { "Copy Task" }, Command::Copy, has_task);
+    run(app, ui, "Paste", Command::Paste, !app.clipboard.is_empty() || !app.workspace.copied.is_empty());
     ui.separator();
     run(app, ui, "Insert Task", Command::InsertTask, true);
-    run(app, ui, "Delete Task", Command::DeleteTasks, has_task);
+    if block {
+        run(app, ui, "Clear Cells", Command::DeleteKey, has_task);
+    } else {
+        run(app, ui, "Delete Task", Command::DeleteTasks, has_task);
+    }
     ui.separator();
     run(app, ui, "Indent", Command::Indent, has_task);
     run(app, ui, "Outdent", Command::Outdent, has_task);

@@ -14,6 +14,7 @@ pub mod calendars;
 pub mod custom_fields;
 pub mod duration;
 pub mod earned_value;
+pub mod exchange;
 pub mod format;
 pub mod history;
 pub mod io;

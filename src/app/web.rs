@@ -25,6 +25,7 @@ use wasm_bindgen_futures::JsFuture;
 // where browsers don't load JavaScript modules).
 #[wasm_bindgen]
 extern "C" {
+    pub(super) fn pfcg_shortcut_allowed(letter: &str) -> bool;
     fn pfcg_can_save_in_place() -> bool;
     fn pfcg_has_handle() -> bool;
     fn pfcg_can_write_quietly() -> bool;
@@ -64,7 +65,7 @@ enum Done {
     Opened(OpenKind, String, Vec<u8>, JsValue),
     /// Saved the project (`as_new`: under a name just picked) at the
     /// edit generation `gen`.
-    Saved { name: String, gen: u64, as_new: bool },
+    Saved { name: String, gen: u64, as_new: bool, calendar_id: Option<u64> },
     /// Save found no file to write to: ask for one.
     NeedsName,
     Exported(String),
@@ -184,7 +185,7 @@ impl ProjectFcgApp {
             return;
         }
         if !pfcg_has_handle() {
-            return self.web_save_as();
+            return self.web_save_as(false);
         }
         let Some(bytes) = self.project_bytes() else { return };
         self.web.busy = true;
@@ -195,7 +196,7 @@ impl ProjectFcgApp {
         wasm_bindgen_futures::spawn_local(async move {
             let d = match JsFuture::from(p).await {
                 Ok(v) => match v.as_string() {
-                    Some(name) => Done::Saved { name, gen, as_new: false },
+                    Some(name) => Done::Saved { name, gen, as_new: false, calendar_id: None },
                     None => Done::NeedsName,
                 },
                 Err(e) => Done::Failed(format!("Couldn't save: {}", js_error(e))),
@@ -228,7 +229,7 @@ impl ProjectFcgApp {
 
     /// File ▸ Save As: the browser's save dialog (Chrome, Edge), or a
     /// download.
-    pub fn web_save_as(&mut self) {
+    pub fn web_save_as(&mut self, explicit: bool) {
         let Some(ctx) = self.web_ctx() else { return };
         if self.web.busy {
             return;
@@ -247,11 +248,17 @@ impl ProjectFcgApp {
                 }
                 let name = js_sys::Reflect::get(&dest, &"name".into()).map_err(js_error)?
                     .as_string().ok_or("Missing file name")?;
+                let same_file = js_sys::Reflect::get(&dest, &"sameFile".into())
+                    .map_err(js_error)?.as_bool().unwrap_or(false);
+                let calendar_id = (explicit && !same_file).then(crate::Project::fresh_calendar_id);
+                if let Some(id) = calendar_id {
+                    snapshot.calendar_id = id;
+                }
                 Self::apply_file_title(&mut snapshot.title, std::path::Path::new(&name));
                 let json = crate::io::to_json(&snapshot)?;
                 let write = pfcg_write_destination(dest, json.as_bytes(), "pfcg", "application/octet-stream");
                 JsFuture::from(write).await.map_err(js_error)?;
-                Ok(Done::Saved { name, gen, as_new: true })
+                Ok(Done::Saved { name, gen, as_new: true, calendar_id })
             };
             finish(&ctx, save.await.unwrap_or_else(|e| Done::Failed(format!("Couldn't save: {e}"))));
         });
@@ -269,6 +276,18 @@ impl ProjectFcgApp {
         let Some(ctx) = self.web_ctx() else { return };
         let stem = self.file_stem();
         let (bytes, name, kind, mime) = match purpose {
+            Mode::ExportWorkbook => match crate::exchange::workbook(&self.project) {
+                Ok(bytes) => (bytes, format!("{stem}.xlsx"), "xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"),
+                Err(e) => return self.error(e),
+            },
+            Mode::ExportCalendar => match Ok::<_, String>(crate::exchange::calendar(&self.project).into_bytes()) {
+                Ok(bytes) => (bytes, format!("{stem}.ics"), "ics", "text/calendar"),
+                Err(e) => return self.error(e),
+            },
+            Mode::ExportTimeline => match crate::exchange::timeline(&self.project).map(String::into_bytes) {
+                Ok(bytes) => (bytes, format!("{stem}.svg"), "svg", "image/svg+xml"),
+                Err(e) => return self.error(e),
+            },
             Mode::ExportCsv => (crate::io::to_csv(&self.project).into_bytes(), format!("{stem}.csv"), "csv", "text/csv"),
             Mode::ExportRisksCsv => (self.project.risks_csv().into_bytes(), format!("{stem} - Risks.csv"), "csv", "text/csv"),
             Mode::ExportJiraCsv => (crate::jira::export_csv(&self.project).into_bytes(), format!("{stem} - Jira.csv"), "csv", "text/csv"),
@@ -325,6 +344,7 @@ impl ProjectFcgApp {
     }
 
     fn web_open_bytes(&mut self, name: String, bytes: Vec<u8>, handle: JsValue) {
+        if name.to_lowercase().ends_with(".xlsx") { return self.open_workbook(&bytes); }
         if name.to_lowercase().ends_with(".mpp") { return self.open_mpp(&bytes); }
         let text = match String::from_utf8(bytes) {
             Ok(t) => t,
@@ -373,8 +393,11 @@ impl ProjectFcgApp {
                     self.web.busy = false;
                     self.start_jira_import_bytes(bytes, &name);
                 }
-                Done::Saved { name, gen, as_new } => {
+                Done::Saved { name, gen, as_new, calendar_id } => {
                     self.web.busy = false;
+                    if let Some(id) = calendar_id {
+                        self.project.calendar_id = id;
+                    }
                     if as_new && self.history.generation() == gen {
                         Self::apply_file_title(&mut self.project.title, std::path::Path::new(&name));
                     }
@@ -400,7 +423,7 @@ impl ProjectFcgApp {
                     self.web.busy = false;
                     let after = self.web.after_save.take();
                     self.pending = after;
-                    self.web_save_as();
+                    self.web_save_as(false);
                 }
                 Done::BackgroundError(e) => self.error(e),
                 Done::Exported(name) => self.set_status(format!("Saved {name}")),

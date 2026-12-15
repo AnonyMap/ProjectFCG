@@ -9,6 +9,7 @@ use std::path::PathBuf;
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Prefs {
+    pub workspace:super::workspace::Saved,
     /// Table and chart text size in points (rows grow with it).
     pub text_size: f32,
     /// Whole-interface zoom (ribbon, dialogs, everything), 1.0 = 100%.
@@ -43,6 +44,7 @@ pub struct Experimental {
 impl Default for Prefs {
     fn default() -> Self {
         Prefs {
+            workspace: Default::default(),
             text_size: super::theme::DEFAULT_TEXT_SIZE,
             ui_zoom: 1.0,
             theme_mode: Default::default(),
@@ -153,7 +155,7 @@ mod tests {
         let a = Prefs { text_size: 20.0, ui_zoom: 1.5, ..Default::default() };
         a.save(&oldest).unwrap();
         assert_eq!(load_with_migration(&new), a, "0.1–0.2 prefs are picked up");
-        let b = Prefs { text_size: 18.0, ui_zoom: 1.0, theme_mode: ThemeMode::Dark, accent: Accent::Green, autorecover_minutes: 5, recent_actions: vec!["link".into()], autosave: true, experimental: Experimental { system_diagram: true }, show_item_search: true };
+        let b = Prefs { workspace:Default::default(), text_size: 18.0, ui_zoom: 1.0, theme_mode: ThemeMode::Dark, accent: Accent::Green, autorecover_minutes: 5, recent_actions: vec!["link".into()], autosave: true, experimental: Experimental { system_diagram: true }, show_item_search: true };
         b.save(&older).unwrap();
         assert_eq!(load_with_migration(&new), b, "0.3 prefs win over 0.1–0.2");
         let c = Prefs { text_size: 16.0, ..Default::default() };

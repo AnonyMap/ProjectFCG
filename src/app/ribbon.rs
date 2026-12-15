@@ -122,6 +122,7 @@ pub fn show(app: &mut ProjectFcgApp, ui: &mut egui::Ui) {
     egui::Frame::new()
         .inner_margin(egui::Margin { left: 6, right: 6, top: 4, bottom: 2 })
         .show(ui, |ui| {
+            egui::ScrollArea::horizontal().id_salt(("ribbon_body",app.tab as u8)).auto_shrink([false,false]).show(ui,|ui| {
             ui.horizontal_top(|ui| match app.tab {
                 RibbonTab::File => file_tab(app, ui),
                 RibbonTab::Task => task_tab(app, ui),
@@ -132,6 +133,7 @@ pub fn show(app: &mut ProjectFcgApp, ui: &mut egui::Ui) {
                 RibbonTab::Format => format_tab(app, ui),
                 RibbonTab::Board => board_tab(app, ui),
                 RibbonTab::Help => help_tab(app, ui),
+            });
             });
         });
     let r = ui.min_rect();
@@ -216,12 +218,16 @@ fn file_tab(app: &mut ProjectFcgApp, ui: &mut egui::Ui) {
             app.execute(Command::SaveAs, &ctx);
         }
         ui.vertical(|ui| {
+            if !cfg!(target_arch="wasm32") && small(ui, "+", "New Tab", "Open a blank project beside this plan", true) {
+                app.project_tab(crate::Project::new(chrono::Local::now().date_naive()),false);
+            }
             if check(ui, app.prefs.autosave, "AutoSave", &super::autosave_help()) {
                 app.execute(Command::ToggleAutoSave, &ctx);
             }
         });
     });
     group(ui, "Templates", |ui| {
+    if !cfg!(target_arch="wasm32") && small(ui, "≡", "Version History", "Version History", true) { app.open_workspace(super::workspace::Panel::History); }
         if big(ui, "⭐", "Sample\nProject", "Open a sample software-release schedule", true) {
             app.execute(Command::NewFromSample, &ctx);
         }
@@ -235,6 +241,11 @@ fn file_tab(app: &mut ProjectFcgApp, ui: &mut egui::Ui) {
         }
     });
     group(ui, "Share", |ui| {
+        ui.vertical(|ui| {
+            for (label, mode) in [("Export Excel",super::filebrowser::Mode::ExportWorkbook),("Export Calendar",super::filebrowser::Mode::ExportCalendar),("Milestone Timeline",super::filebrowser::Mode::ExportTimeline)] {
+                if small(ui, "↑", label, label, true) { app.pick_save(mode); }
+            }
+        });
         if big(ui, "📤", "Save as\nXML", "Save as Microsoft Project XML (opens in Project, ProjectLibre, …). Open reads .xml files too.", true) {
             app.execute(Command::ExportXml, &ctx);
         }
@@ -251,6 +262,7 @@ fn file_tab(app: &mut ProjectFcgApp, ui: &mut egui::Ui) {
         });
     });
     group(ui, "Settings", |ui| {
+    if small(ui, "≡", "Custom Shortcuts", "Custom Shortcuts", true) { app.open_workspace(super::workspace::Panel::Keys); }
         if big(ui, "⚙", "Options", "Scheduling options", true) {
             app.execute(Command::Options, &ctx);
         }
@@ -310,14 +322,14 @@ fn task_tab(app: &mut ProjectFcgApp, ui: &mut egui::Ui) {
     let has = app.active_index().is_some();
     let multi = app.selected.len() > 1;
     group(ui, "Clipboard", |ui| {
-        if big(ui, "📋", "Paste", "Paste tasks (Ctrl+V)", !app.clipboard.is_empty()) {
+        if big(ui, "📋", "Paste", "Paste tasks or cells (Ctrl+V)", !app.clipboard.is_empty() || !app.workspace.copied.is_empty()) {
             app.execute(Command::Paste, &ctx);
         }
         ui.vertical(|ui| {
-            if small(ui, "✂", "Cut", "Cut tasks (Ctrl+X)", has) {
+            if small(ui, "✂", "Cut", "Cut selected tasks or cells (Ctrl+X)", has) {
                 app.execute(Command::Cut, &ctx);
             }
-            if small(ui, "🗐", "Copy", "Copy tasks (Ctrl+C)", has) {
+            if small(ui, "🗐", "Copy", "Copy selected tasks or cells (Ctrl+C)", has) {
                 app.execute(Command::Copy, &ctx);
             }
             if small(ui, "📷", "Copy Picture", "Save the view as it looks on screen as a PNG image", true) {
@@ -666,7 +678,7 @@ fn resource_tab(app: &mut ProjectFcgApp, ui: &mut egui::Ui) {
         ui.label(
             RichText::new(format!(
                 "Project cost: {}",
-                crate::resources::fmt_money(app.project.calc.total_cost, &app.project.settings.currency_symbol)
+                app.project.settings.money(app.project.calc.total_cost)
             ))
             .size(12.0),
         );
@@ -674,6 +686,7 @@ fn resource_tab(app: &mut ProjectFcgApp, ui: &mut egui::Ui) {
 }
 
 fn reports_tab(app: &mut ProjectFcgApp, ui: &mut egui::Ui) {
+    if small(ui, "≡", "Report Templates", "Report Templates", true) { app.open_workspace(super::workspace::Panel::Reports); }
     let ctx = ui.ctx().clone();
     group(ui, "Forecast", |ui| {
         ui.vertical(|ui| {
@@ -815,6 +828,7 @@ fn project_tab(app: &mut ProjectFcgApp, ui: &mut egui::Ui) {
 }
 
 fn view_tab(app: &mut ProjectFcgApp, ui: &mut egui::Ui) {
+    if small(ui, "≡", "Workspace Layouts", "Workspace Layouts", true) { app.open_workspace(super::workspace::Panel::Layouts); }
     let ctx = ui.ctx().clone();
     group(ui, "Task Views", |ui| {
         use crate::format::GanttViewKind;
@@ -1101,6 +1115,7 @@ fn format_tab(app: &mut ProjectFcgApp, ui: &mut egui::Ui) {
                 if let Some(c) = super::columns::insert_column_menu(ui, &present, &app.project, app.prefs.experimental.system_diagram) {
                     let at = (app.active_col + 1).min(app.columns.len());
                     let w = (c.default_width() * app.prefs.text_size / DEFAULT_TEXT_SIZE).round();
+                    app.workspace.first_col = None;
                     app.columns.insert(at, super::ColumnState { id: c, width: w });
                     ui.close();
                 }
@@ -1112,11 +1127,13 @@ fn format_tab(app: &mut ProjectFcgApp, ui: &mut egui::Ui) {
                 )
                 .clicked()
             {
+                app.workspace.first_col = None;
                 app.columns.remove(app.active_col);
                 app.active_col = app.active_col.min(app.columns.len() - 1);
             }
             if small(ui, "↺", "Reset Columns", "Restore the Entry table's default columns", true) {
                 let k = app.prefs.text_size / DEFAULT_TEXT_SIZE;
+                app.workspace.first_col = None;
                 app.columns = super::columns::ColumnId::default_set()
                     .into_iter()
                     .map(|(id, width)| super::ColumnState { id, width: (width * k).round() })

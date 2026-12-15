@@ -162,6 +162,9 @@ fn custom_fields(app: &mut ProjectFcgApp, ctx: &egui::Context) {
         app.dialogs.custom_fields = Some(st);
         return;
     }
+    if !st.add_columns.is_empty() {
+        app.workspace.first_col = None;
+    }
     for f in st.add_columns {
         let at = (app.active_col + 1).min(app.columns.len());
         app.columns.insert(at, super::ColumnState { id: ColumnId::Custom(f), width: 110.0 });

@@ -41,11 +41,14 @@ impl Resource {
         if let Some(w) = &self.week {
             c.week = w.clone();
         }
+        if self.independent_calendar {
+            c.exceptions.clear();
+        }
         c.exceptions.extend(self.exceptions.iter().cloned());
         c
     }
     pub fn has_own_calendar(&self) -> bool {
-        self.week.is_some() || !self.exceptions.is_empty()
+        self.independent_calendar || self.week.is_some() || !self.exceptions.is_empty()
     }
 }
 
@@ -374,6 +377,14 @@ impl Project {
 
     /// Resource Names text for some assignments (indices) of one task.
     pub fn resource_names_of(&self, ais: &[usize]) -> String {
+        self.format_assignments(ais, false)
+    }
+
+    pub(crate) fn editable_resource_names(&self, row: usize) -> String {
+        self.format_assignments(&self.assignments_of_task(row), true)
+    }
+
+    fn format_assignments(&self, ais: &[usize], editing: bool) -> String {
         ais.iter()
             .filter_map(|&ai| {
                 let a = &self.assignments[ai];
@@ -389,7 +400,7 @@ impl Project {
                             format!("{}[{} {}]", r.name, q, r.material_label)
                         }
                     }
-                    ResourceType::Cost => format!("{}[{}]", r.name, fmt_money(a.cost, &self.settings.currency_symbol)),
+                    ResourceType::Cost => format!("{}[{}]", r.name, if editing { self.settings.editable_money(a.cost) } else { self.settings.money(a.cost) }),
                 })
             })
             .collect::<Vec<_>>()
@@ -519,6 +530,13 @@ impl Project {
         let Some(ri) = self.resource_index(asg.resource) else { return 0.0 };
         let cal = self.assignment_calendar(ai, ri);
         let Some(ti) = self.index_of_uid(asg.task) else {return 0.0};
+        // Elapsed durations run continuously, including weekends and holidays.
+        if self.tasks[ti].duration.elapsed {
+            let span = (f - s).num_seconds();
+            return if span > 0 {
+                asg.work as f64 * (hi - lo).num_seconds() as f64 / span as f64
+            } else { 0.0 };
+        }
         if !self.tasks[ti].pauses.is_empty() || asg.contour != crate::work::Contour::Flat {
             let mut total = 0.;
             let mut part = 0.;
@@ -788,8 +806,10 @@ fn parse_amount(s: &str, currency: &str) -> Result<ParsedAmount, String> {
     if let Some(p) = s.strip_suffix('%') {
         return crate::duration::parse_number(&p.trim().replace(',', "")).map(ParsedAmount::Percent).ok_or_else(bad);
     }
-    if let Some(m) = s.strip_prefix(currency).or_else(|| s.strip_prefix('$')) {
-        return crate::duration::parse_number(&m.trim().replace(',', "")).map(ParsedAmount::Money).ok_or_else(bad);
+    let unsigned = s.strip_prefix('-').unwrap_or(s).trim();
+    if unsigned.starts_with('$') || (!currency.is_empty() &&
+        (unsigned.starts_with(currency) || unsigned.ends_with(currency))) {
+        return parse_money(s, currency).map(ParsedAmount::Money);
     }
     let num_end = s
         .char_indices()
@@ -817,6 +837,56 @@ pub fn parse_units(s: &str) -> Result<f64, String> {
     Ok(v / 100.0)
 }
 
+impl crate::model::Settings {
+    /// Use display formatting only if parsing it preserves the stored value.
+    pub fn editable_money(&self, value: f64) -> String {
+        let formatted = self.money(value);
+        if parse_money(&formatted, &self.currency_symbol).ok() == Some(value) {
+            return formatted;
+        }
+        if self.currency_after {
+            format!("{value} {}", self.currency_symbol)
+        } else {
+            format!("{}{}", self.currency_symbol, value)
+        }
+    }
+
+    pub fn money(&self, value: f64) -> String {
+        let n = self.currency_digits.min(6) as usize;
+        let scale = 10f64.powi(n as i32);
+        let amount = format!("{:.*}", n, (value.abs() * scale).round() / scale);
+        let mut text = String::new();
+        if value < 0. {
+            text.push('-');
+        }
+        if !self.currency_after {
+            text.push_str(&self.currency_symbol);
+        }
+        let len = amount.find('.').unwrap_or(amount.len());
+        for (i, ch) in amount.chars().enumerate() {
+            if self.group_digits && i > 0 && i < len && (len - i) % 3 == 0 {
+                text.push(',');
+            }
+            text.push(ch);
+        }
+        if self.currency_after && !self.currency_symbol.is_empty() {
+            text.push(' ');
+            text.push_str(&self.currency_symbol);
+        }
+        text
+    }
+    pub fn number(&self, value: f64) -> String {
+        let n = self.number_digits.min(8) as usize;
+        let scale = 10f64.powi(n as i32);
+        let text = format!("{:.*}", n, (value * scale).round() / scale);
+        if n == 0 {
+            text
+        } else {
+            text.trim_end_matches('0').trim_end_matches('.').to_string()
+        }
+    }
+}
+
 /// "$1,234.50".
 pub fn fmt_money(v: f64, sym: &str) -> String {
     let neg = v < 0.0;
@@ -835,9 +905,16 @@ pub fn fmt_money(v: f64, sym: &str) -> String {
 }
 
 pub fn parse_money(s: &str, sym: &str) -> Result<f64, String> {
-    let t = s.trim();
-    let t = t.strip_prefix(sym).or_else(|| t.strip_prefix('$')).unwrap_or(t);
-    crate::duration::parse_number(&t.trim().replace(',', "")).ok_or_else(|| format!("\"{s}\" is not a valid amount"))
+    let raw = s.trim();
+    let t = raw.strip_prefix('-').unwrap_or(raw).trim();
+    let t = t
+        .strip_prefix(sym)
+        .or_else(|| t.strip_suffix(sym))
+        .or_else(|| t.strip_prefix('$'))
+        .unwrap_or(t);
+    crate::duration::parse_number(&t.trim().replace(',', ""))
+        .map(|v| if raw.starts_with('-') { -v } else { v })
+        .ok_or_else(|| format!("\"{s}\" is not a valid amount"))
 }
 
 /// Rates: "$50.00/hr". `per_hour` is the stored value.
@@ -851,10 +928,10 @@ pub fn fmt_rate(per_hour: f64, sym: &str, material: bool) -> String {
 
 /// Parse "$50/hr", "400/d", "2000/w", "50" (per hour), "0.5/min".
 pub fn parse_rate(s: &str, sym: &str, minutes_per_day: i64, minutes_per_week: i64) -> Result<f64, String> {
-    let t = s.trim().to_ascii_lowercase();
+    let t = s.trim();
     let (num, per) = match t.split_once('/') {
-        Some((a, b)) => (a.to_string(), b.trim().to_string()),
-        None => (t.clone(), "h".to_string()),
+        Some((a, b)) => (a.to_string(), b.trim().to_ascii_lowercase()),
+        None => (t.to_string(), "h".to_string()),
     };
     let v = parse_money(&num, sym)?;
     let minutes = match per.as_str() {

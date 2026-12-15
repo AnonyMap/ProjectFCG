@@ -35,13 +35,12 @@ fn calendar(c: &m::Calendar, mut base: Calendar) -> Calendar {
         base.name = name.clone();
     }
     for day in &c.week {
-        if !day.inherited {
-            base.week[(day.weekday as usize + 6) % 7] = if day.working {
-                shifts(&day.periods)
-            } else {
-                vec![]
-            };
-        }
+        // mpp-reader resolves the working periods even on inherited days.
+        base.week[(day.weekday as usize + 6) % 7] = if day.working {
+            shifts(&day.periods)
+        } else {
+            vec![]
+        };
     }
     for ex in &c.exceptions {
         if let (Some(start), Some(end)) = (date(ex.from), date(ex.to)) {
@@ -76,6 +75,7 @@ pub fn read(bytes: &[u8]) -> Result<(Project, String), String> {
         })
         .unwrap_or_else(|| chrono::Local::now().naive_local());
     let mut p = Project::new(start.date());
+    p.calendar_id = crate::io::imported_calendar_id(bytes);
     p.start = start;
     p.title = props
         .title
@@ -91,13 +91,16 @@ pub fn read(bytes: &[u8]) -> Result<(Project, String), String> {
     p.settings.durations.minutes_per_week = units.minutes_per_week as i64;
     p.settings.durations.days_per_month = units.days_per_month as i64;
     let mut calendars = HashMap::new();
-    for c in &source.calendars {
+    let resolved = |c: &m::Calendar| {
         let base = c
             .base
             .and_then(|id| source.calendar(id))
             .map(|b| calendar(b, Calendar::standard()))
             .unwrap_or_else(Calendar::standard);
-        let cal = calendar(c, base);
+        calendar(c, base)
+    };
+    for c in &source.calendars {
+        let cal = resolved(c);
         if Some(c.id) == props.calendar {
             p.calendar = cal;
         } else if c.resource.is_none() {
@@ -134,7 +137,8 @@ pub fn read(bytes: &[u8]) -> Result<(Project, String), String> {
             ..Default::default()
         };
         if let Some(c) = r.calendar.and_then(|id| source.calendar(id)) {
-            let cal = calendar(c, p.calendar.clone());
+            let cal = resolved(c);
+            local.independent_calendar = true;
             local.week = Some(cal.week);
             local.exceptions = cal.exceptions;
         }
@@ -275,4 +279,29 @@ pub fn read(bytes: &[u8]) -> Result<(Project, String), String> {
         report.push_str(&format!("\n• {} ({} occurrences)", message, count));
     }
     Ok((p, report))
+}
+
+#[test]
+fn resolved_inherited_days_override_project_working_time() {
+    let resource = m::Calendar {
+        id: m::CalendarId(2),
+        base: Some(m::CalendarId(1)),
+        resource: Some(m::ResourceId(3)),
+        name: None,
+        guid: None,
+        week: vec![m::CalendarDay {
+            weekday: m::Weekday::Monday,
+            inherited: true,
+            working: false,
+            periods: vec![],
+        }],
+        exceptions: vec![],
+        work_weeks: vec![],
+        extended: Default::default(),
+    };
+    let base = Calendar::standard();
+    assert!(!base.week[0].is_empty());
+    let imported = calendar(&resource, base);
+    assert!(imported.week[0].is_empty());
+    assert!(!imported.week[1].is_empty());
 }

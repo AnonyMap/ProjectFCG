@@ -76,14 +76,26 @@ fn two_tasks(app: &ProjectFcgApp) -> bool {
 const SELECT_TASK: &str = "Select a task first";
 
 /// Every action Search can find.
-pub fn catalog() -> Vec<Action> {
+pub fn catalog() -> Vec<Action> {cached_actions().to_vec()}
+
+pub(super) fn cached_actions() -> &'static [Action] {
+    static ACTIONS:std::sync::OnceLock<Vec<Action>>=std::sync::OnceLock::new();
+    ACTIONS.get_or_init(build_actions)
+}
+
+fn build_actions() -> Vec<Action> {
     use super::MainView as V;
     use crate::format::GanttViewKind as G;
     use crate::model::ResourceType as R;
     let mut v = vec![
+        a("layouts", "≡", "Workspace Layouts", "View ▸ Workspace Layouts", "", "layouts", Do(|app,_|app.open_workspace(super::workspace::Panel::Layouts))),
+        a("templates", "≡", "Report Templates", "Reports ▸ Report Templates", "", "templates", Do(|app,_|app.open_workspace(super::workspace::Panel::Reports))),
+        a("revisions", "≡", "Version History", "File ▸ Version History", "", "recovery", Do(|app,_|app.open_workspace(super::workspace::Panel::History))),
+        a("custom_keys", "≡", "Custom Shortcuts", "File ▸ Custom Shortcuts", "", "custom_keys", Do(|app,_|app.open_workspace(super::workspace::Panel::Keys))),
+        a("new_tab", "+", "New Tab", "File ▸ Project ▸ New Tab", "", "multiple projects", Do(|app,_|app.project_tab(crate::Project::new(chrono::Local::now().date_naive()),false))),
         // ---- File
         a("new", "🗋", "New Project", "File ▸ Project ▸ New", "Ctrl+N", "blank empty start create fresh plan schedule file", Cmd(Command::New)),
-        a("open", "📂", "Open", "File ▸ Project ▸ Open", "Ctrl+O", "load file browse existing import mpp project xml pfcg", Cmd(Command::Open)),
+        a("open", "📂", "Open", "File ▸ Project ▸ Open", "Ctrl+O", "load file browse existing import mpp project xml pfcg xlsx excel workbook", Cmd(Command::Open)),
         a("save", "💾", "Save", "File ▸ Project ▸ Save", "Ctrl+S", "store write keep file disk", Cmd(Command::Save)),
         a("autosave", "💾", "AutoSave", "File ▸ Project ▸ AutoSave", "", "auto save automatically background keep saving write file without asking download", Cmd(Command::ToggleAutoSave)),
         a("save_as", "💾", "Save As", "File ▸ Project ▸ Save As", "F12", "copy rename new name duplicate file location", Cmd(Command::SaveAs)),
@@ -92,6 +104,9 @@ pub fn catalog() -> Vec<Action> {
         a("print", "🖶", "Print", "File ▸ Print ▸ Print…", "Ctrl+P", "pdf paper page setup printer output report", Cmd(Command::PrintDlg)),
         a("save_pdf", "📄", "Save as PDF", "File ▸ Print ▸ Print… ▸ Save PDF", "", "pdf export print document report share", Cmd(Command::SavePdf)),
         a("export_xml", "📤", "Save as Microsoft Project XML", "File ▸ Share ▸ Save as XML", "", "export ms project projectlibre mpxj xml share msp", Cmd(Command::ExportXml)),
+        a("export_xlsx", "↑", "Export Excel", "File ▸ Share ▸ Export Excel", "", "xlsx workbook", Do(|a, _| a.pick_save(super::filebrowser::Mode::ExportWorkbook))),
+        a("export_ics", "↑", "Export Calendar", "File ▸ Share ▸ Export Calendar", "", "ics calendar", Do(|a, _| a.pick_save(super::filebrowser::Mode::ExportCalendar))),
+        a("export_svg", "↑", "Milestone Timeline", "File ▸ Share ▸ Milestone Timeline", "", "svg timeline", Do(|a, _| a.pick_save(super::filebrowser::Mode::ExportTimeline))),
         a("export_csv", "📊", "Export Tasks as CSV", "File ▸ Share ▸ Export CSV", "", "excel spreadsheet sheets table export comma", Cmd(Command::ExportCsv)),
         a("import_jira", "📥", "Import Jira CSV", "File ▸ Share ▸ Import Jira CSV", "", "jira atlassian issues tickets import load csv", Cmd(Command::ImportJiraCsv)),
         a("export_jira", "📤", "Export Jira CSV", "File ▸ Share ▸ Export Jira CSV", "", "jira atlassian issues tickets export csv", Cmd(Command::ExportJiraCsv)),
@@ -284,6 +299,7 @@ pub fn catalog() -> Vec<Action> {
         a("shortcuts", "⌨", "Keyboard Shortcuts", "Help ▸ Keyboard Shortcuts", "F1", "keys hotkeys help list", Cmd(Command::Shortcuts)),
         a("about", "ℹ", "About ProjectFCG", "Help ▸ About", "", "version license credits", Cmd(Command::About)),
     ];
+    if cfg!(target_arch = "wasm32") {v.retain(|a| !matches!(a.id,"revisions"|"new_tab"));}
     if !cfg!(target_arch = "wasm32") {
         v.push(a("exit", "🚪", "Exit", "File ▸ Settings ▸ Exit", "Ctrl+Q", "quit close leave", Cmd(Command::Quit)));
     }
@@ -572,6 +588,7 @@ impl ProjectFcgApp {
     /// Format ▸ Columns ▸ Reset Columns.
     pub fn reset_columns(&mut self) {
         let k = self.prefs.text_size / super::theme::DEFAULT_TEXT_SIZE;
+        self.workspace.first_col = None;
         self.columns = super::columns::ColumnId::default_set().into_iter().map(|(id, width)| super::ColumnState { id, width: (width * k).round() }).collect();
         self.active_col = 2;
     }
@@ -609,6 +626,11 @@ impl ProjectFcgApp {
         rows.push(Row::Items);
         rows.push(Row::Find);
         rows
+    }
+
+    pub(super) fn run_named_action(&mut self,id:&str,ctx:&egui::Context){
+        if self.tell_me.cat.is_empty(){self.tell_me.cat=catalog();}
+        if let Some(i)=self.tell_me.cat.iter().position(|a|a.id==id){self.tell_me_run(Row::Action(i),ctx);}
     }
 
     fn tell_me_run(&mut self, row: Row, ctx: &egui::Context) {

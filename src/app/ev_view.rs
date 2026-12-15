@@ -67,7 +67,7 @@ pub fn colors() -> (Color32, Color32, Color32) {
 }
 
 fn money(app: &ProjectFcgApp, v: f64) -> String {
-    crate::resources::fmt_money(v, &app.project.settings.currency_symbol)
+    app.project.settings.money(v)
 }
 
 /// Money in a few characters, for the axis: $1.2K, $3.4M.
@@ -261,6 +261,7 @@ fn toolbar(app: &mut ProjectFcgApp, ui: &mut egui::Ui) {
 fn chart(app: &mut ProjectFcgApp, ui: &mut egui::Ui, r: Rect) {
     let th = super::theme::pal();
     let terms = app.project.settings.ev_terms;
+    let settings=app.project.settings.clone();
     let sym = app.project.settings.currency_symbol.clone();
     let (cpv, cev, cac) = colors();
     let period = app.ev_view.period;
@@ -347,9 +348,9 @@ fn chart(app: &mut ProjectFcgApp, ui: &mut egui::Ui, r: Rect) {
         let px = x(*t);
         p.line_segment([pos2(px, plot.top()), pos2(px, plot.bottom())], Stroke::new(1.0, th.text_dim));
         let past = *t <= s.status;
-        let mut text = format!("{}\n{} {}", crate::model::fmt_date(*t), terms.abbr(Metric::Pv), crate::resources::fmt_money(e.bcws, &sym));
+        let mut text = format!("{}\n{} {}", crate::model::fmt_date(*t), terms.abbr(Metric::Pv), settings.money(e.bcws));
         if past {
-            text += &format!("\n{} {}\n{} {}", terms.abbr(Metric::Ev), crate::resources::fmt_money(e.bcwp, &sym), terms.abbr(Metric::Ac), crate::resources::fmt_money(e.acwp, &sym));
+            text += &format!("\n{} {}\n{} {}", terms.abbr(Metric::Ev), settings.money(e.bcwp), terms.abbr(Metric::Ac), settings.money(e.acwp));
         }
         resp.on_hover_text_at_pointer(text);
     }
@@ -456,7 +457,7 @@ fn period_table(app: &mut ProjectFcgApp, ui: &mut egui::Ui) {
     let max_level = app.ev_view.rows.max();
     let rows: Vec<usize> = (0..p.tasks.len()).filter(|&i| p.tasks[i].outline_level <= max_level).collect();
     let mut go: Option<usize> = None;
-    let money = |v: f64| crate::resources::fmt_money(v, &p.settings.currency_symbol);
+    let money = |v: f64| p.settings.money(v);
     let heads = [Metric::Pv, Metric::Ev, Metric::Ac, Metric::Sv, Metric::Cv, Metric::Pv, Metric::Ev, Metric::Ac, Metric::Sv, Metric::Cv, Metric::Bac, Metric::Eac, Metric::Vac].map(|m| t.abbr(m));
     let cells = |e: &EarnedValue, since: &EarnedValue| -> [f64; 13] {
         let d = e.since(since);

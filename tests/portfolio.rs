@@ -92,3 +92,37 @@ fn conflicting_resource_types_do_not_partly_merge_a_plan() {
     assert!(master.insert_project(&source).is_err());
     assert_eq!(master, before);
 }
+
+#[test]
+fn optional_mpp_inherited_resource_hours() {
+    let Some(path) = std::env::var_os("PROJECTFCG_MPP_RESOURCE_FIXTURE") else {
+        return;
+    };
+    let bytes = std::fs::read(path).unwrap();
+    let source = mpp_reader::read(&bytes).unwrap().project;
+    let (imported, _) = projectfcg::mpp::read(&bytes).unwrap();
+    let mut inherited = 0;
+    for r in source.resources.iter().filter(|r| r.id.0 > 0) {
+        let Some(cal) = r.calendar.and_then(|id| source.calendar(id)) else {
+            continue;
+        };
+        let ri = imported.resource_index(r.id.0 as u32).unwrap();
+        let effective = imported.resources[ri].effective_calendar(&imported.calendar);
+        for d in cal.week.iter().filter(|d| d.inherited && d.working) {
+            let minutes: i64 = d
+                .periods
+                .iter()
+                .map(|p| p.duration.as_minutes().round() as i64)
+                .sum();
+            let actual: i64 = effective.week[(d.weekday as usize + 6) % 7]
+                .iter()
+                .map(|s| s.minutes())
+                .sum();
+            assert_eq!(minutes, actual);
+            assert!(actual > 0);
+            inherited += 1;
+        }
+    }
+    println!("Checked {inherited} inherited working days");
+    assert!(inherited > 0);
+}

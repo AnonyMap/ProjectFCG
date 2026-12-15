@@ -30,6 +30,16 @@ impl Project {
                 return Err("Name all resources before sharing a pool.".into());
             }
             let key = r.name.trim().to_lowercase();
+            let imported = || {
+                let mut copy = r.clone();
+                if r.rtype == crate::model::ResourceType::Work && source.calendar != self.calendar {
+                    let effective = r.effective_calendar(&source.calendar);
+                    copy.week = Some(effective.week);
+                    copy.exceptions = effective.exceptions;
+                    copy.independent_calendar = true;
+                }
+                copy
+            };
             let id = if let Some(local) = pool
                 .iter_mut()
                 .find(|x| x.name.trim().to_lowercase() == key)
@@ -42,7 +52,7 @@ impl Project {
                 }
                 let uid = local.uid;
                 if update {
-                    *local = r.clone();
+                    *local = imported();
                     local.uid = uid;
                 }
                 uid
@@ -50,7 +60,7 @@ impl Project {
                 while pool.iter().any(|x| x.uid == next) {
                     next = next.checked_add(1).ok_or("Resource IDs exhausted")?;
                 }
-                let mut copy = r.clone();
+                let mut copy = imported();
                 copy.uid = next;
                 pool.push(copy);
                 next = next.checked_add(1).ok_or("Resource IDs exhausted")?;

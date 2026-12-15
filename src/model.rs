@@ -508,6 +508,8 @@ pub struct Resource {
     pub cost_per_use: f64,
     pub accrue: Accrue,
     /// The resource's own calendar = project calendar + these changes.
+    /// An imported calendar can be independent of the project holidays.
+    pub independent_calendar: bool,
     pub exceptions: Vec<crate::calendar::CalendarException>,
     pub week: Option<[Vec<crate::calendar::Shift>; 7]>,
     pub notes: String,
@@ -528,6 +530,7 @@ impl Default for Resource {
             ovt_rate: 0.0,
             cost_per_use: 0.0,
             accrue: Accrue::Prorated,
+            independent_calendar: false,
             exceptions: vec![],
             week: None,
             notes: String::new(),
@@ -682,6 +685,10 @@ pub struct Settings {
     /// Typing an unknown name in Resource Names creates the resource.
     pub auto_add_resources: bool,
     pub currency_symbol: String,
+    pub currency_digits: u8,
+    pub currency_after: bool,
+    pub group_digits: bool,
+    pub number_digits: u8,
     pub leveling_order: LevelingOrder,
     pub level_within_slack: bool,
     /// Options ▸ Advanced ▸ Default task earned value method.
@@ -710,6 +717,7 @@ impl Default for Settings {
             new_tasks_effort_driven: false,
             auto_add_resources: true,
             currency_symbol: "$".into(),
+            currency_digits: 2, currency_after:false, group_digits:true, number_digits:2,
             leveling_order: LevelingOrder::Standard,
             level_within_slack: false,
             default_ev_method: EvMethod::PercentComplete,
@@ -722,6 +730,9 @@ impl Default for Settings {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Project {
+    /// Stable namespace for task events across saves, renames and rescheduling.
+    #[serde(default)]
+    pub calendar_id: u64,
     #[serde(default, skip_serializing_if = "crate::scenarios::Planning::is_empty")]
     pub planning: crate::scenarios::Planning,
     pub title: String,
@@ -813,10 +824,20 @@ pub struct ProjectCalc {
 }
 
 impl Project {
+    pub(crate) fn fresh_calendar_id() -> u64 {
+        use std::hash::BuildHasher;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        std::collections::hash_map::RandomState::new()
+            .hash_one((chrono::Utc::now().timestamp_nanos_opt(), NEXT.fetch_add(1, Ordering::Relaxed)))
+            .max(1)
+    }
+
     pub fn new(start_date: NaiveDate) -> Self {
         let settings = Settings::default();
         let start = start_date.and_time(minute_time(settings.default_start_minute));
         Project {
+            calendar_id: Self::fresh_calendar_id(),
             title: "Project1".into(),
             manager: String::new(),
             start,

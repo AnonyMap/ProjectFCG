@@ -16,7 +16,7 @@ fn date(dt: Option<NaiveDateTime>) -> String {
 }
 
 fn money(p: &Project, value: f64) -> String {
-    crate::resources::fmt_money(value, &p.settings.currency_symbol)
+    p.settings.money(value)
 }
 
 fn months_between(start: NaiveDate, end: NaiveDate) -> Vec<NaiveDate> {

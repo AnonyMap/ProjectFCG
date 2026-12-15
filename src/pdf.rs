@@ -157,11 +157,33 @@ pub struct Page {
     pub h: f32,
     ops: String,
     glyphs: Vec<char>,
+    preview: Option<Preview>,
 }
 
+struct Preview {
+    painter: egui::Painter,
+    rect: egui::Rect,
+    scale: f32,
+    clips: Vec<egui::Rect>,
+}
+impl Preview {
+    fn pos(&self,x:f32,y:f32)->egui::Pos2{self.rect.min+egui::vec2(x,y)*self.scale}
+    fn rect(&self,x:f32,y:f32,w:f32,h:f32)->egui::Rect{egui::Rect::from_min_max(self.pos(x,y),self.pos(x+w,y+h))}
+    fn stroke(&self,c:Rgb,w:f32)->egui::Stroke{egui::Stroke::new((w*self.scale).max(0.5),c.color())}
+}
+impl Rgb {
+    fn color(self)->egui::Color32{egui::Color32::from_rgb(self.0,self.1,self.2)}
+}
 impl Page {
+    pub(crate) fn preview(&mut self,ui:&mut egui::Ui,scale:f32){
+        let (rect,_)=ui.allocate_exact_size(egui::vec2(self.w,self.h)*scale,egui::Sense::hover());
+        let painter=ui.painter_at(rect);
+        painter.rect_filled(rect,0.,egui::Color32::WHITE);
+        self.preview=Some(Preview{painter,rect,scale,clips:vec![]});
+    }
+
     pub fn new(w: f32, h: f32) -> Self {
-        Page { w, h, ops: String::new(), glyphs: Vec::new() }
+        Page { w, h, preview:None, ops: String::new(), glyphs: Vec::new() }
     }
 
     fn y(&self, y: f32) -> f32 {
@@ -169,19 +191,23 @@ impl Page {
     }
 
     pub fn rect(&mut self, x: f32, y: f32, w: f32, h: f32, fill: Rgb) {
+        if let Some(p)=&mut self.preview { p.painter.rect_filled(p.rect(x,y,w,h),0.,fill.color()); return; }
         let _ = writeln!(self.ops, "{} rg {:.2} {:.2} {:.2} {:.2} re f", fill.ops(), x, self.y(y + h), w, h);
     }
 
     pub fn rect_stroke(&mut self, x: f32, y: f32, w: f32, h: f32, color: Rgb, width: f32) {
+        if let Some(p)=&mut self.preview { p.painter.rect_stroke(p.rect(x,y,w,h),0.,p.stroke(color,width),egui::StrokeKind::Inside); return; }
         let _ = writeln!(self.ops, "{} RG {:.2} w {:.2} {:.2} {:.2} {:.2} re S", color.ops(), width, x, self.y(y + h), w, h);
     }
 
     pub fn line(&mut self, x0: f32, y0: f32, x1: f32, y1: f32, color: Rgb, width: f32) {
+        if let Some(p)=&mut self.preview { p.painter.line_segment([p.pos(x0,y0),p.pos(x1,y1)],p.stroke(color,width)); return; }
         let _ = writeln!(self.ops, "{} RG {:.2} w {:.2} {:.2} m {:.2} {:.2} l S", color.ops(), width, x0, self.y(y0), x1, self.y(y1));
     }
 
     /// A polyline (open).
     pub fn path(&mut self, pts: &[(f32, f32)], color: Rgb, width: f32) {
+        if let Some(p)=&mut self.preview { p.painter.add(egui::Shape::line(pts.iter().map(|&(x,y)|p.pos(x,y)).collect(),p.stroke(color,width))); return; }
         if pts.len() < 2 {
             return;
         }
@@ -195,6 +221,7 @@ impl Page {
 
     /// A filled polygon.
     pub fn polygon(&mut self, pts: &[(f32, f32)], fill: Rgb) {
+        if let Some(p)=&mut self.preview { p.painter.add(egui::Shape::convex_polygon(pts.iter().map(|&(x,y)|p.pos(x,y)).collect(),fill.color(),egui::Stroke::NONE)); return; }
         if pts.len() < 3 {
             return;
         }
@@ -208,6 +235,7 @@ impl Page {
 
     /// Text with its baseline at `y`.
     pub fn text(&mut self, x: f32, y: f32, text: &str, font: Font, size: f32, color: Rgb) {
+        if let Some(p)=&mut self.preview { p.painter.text(p.pos(x,y+size*0.2),egui::Align2::LEFT_BOTTOM,text,egui::FontId::proportional(size*p.scale),color.color()); return; }
         if text.chars().any(|c|win_ansi(c).is_none()) {
             let mut cursor = x;
             let mut plain = String::new();
@@ -260,10 +288,12 @@ impl Page {
 
     /// Clip what follows to a rectangle (until `unclip`).
     pub fn clip(&mut self, x: f32, y: f32, w: f32, h: f32) {
+        if let Some(p)=&mut self.preview { let old=p.painter.clip_rect(); p.clips.push(old); p.painter.set_clip_rect(old.intersect(p.rect(x,y,w,h))); return; }
         let _ = writeln!(self.ops, "q {:.2} {:.2} {:.2} {:.2} re W n", x, self.y(y + h), w, h);
     }
 
     pub fn unclip(&mut self) {
+        if let Some(p)=&mut self.preview { if let Some(r)=p.clips.pop(){p.painter.set_clip_rect(r);}  return; }
         self.ops.push_str("Q\n");
     }
 }

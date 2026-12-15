@@ -125,6 +125,15 @@ pub struct Safety {
 impl Safety {
     /// A different plan is now open.
     pub fn reset_for_new_plan(&mut self) {
+        // A replacement has its own history starting at generation zero.
+        // An old writer must never overwrite or suppress the new plan's copy.
+        if let Some(rec)=self.recovery.as_ref().filter(|_|!self.session.is_empty()) {
+            if let Some(w)=self.writer.take(){w.closed.store(true,Ordering::SeqCst);}
+            rec.remove(&self.session);
+            self.session=recovery::new_session_id();
+            self.writer=Writer::start(rec.clone(),self.session.clone());
+            self.has_copy=false;
+        }
         self.saved_gen = None;
         self.changed_at = None;
         self.last_good = None;
@@ -174,7 +183,7 @@ impl ProjectFcgApp {
         // the frame itself keeps failing
         let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.safety_windows(&ctx)));
         self.autorecover_tick(&ctx);
-        if ctx.input(|i| i.viewport().close_requested()) && (self.allow_close || !self.dirty) {
+        if ctx.input(|i| i.viewport().close_requested()) && (self.allow_close || (!self.dirty && self.workspace.tabs.iter().all(|t|!t.dirty) && self.edit.is_none() && self.sheet.edit.is_none())) {
             self.session_closing();
         }
     }
@@ -203,11 +212,17 @@ impl ProjectFcgApp {
         let n = self.safety.consecutive_panics;
         let report = self.report_panic("drawing the window", &*payload);
         // first, keep the work as it is now
+        for tab in &mut self.workspace.tabs {
+            tab.write_recovery_now();
+        }
         self.write_recovery_now();
         // drop whatever was half-done
         self.edit = None;
         self.gantt_state.drag = None;
         self.dialogs = Default::default();
+        self.workspace.panel=None;
+        self.analysis=Default::default();
+        self.scenarios=Default::default();
         self.file_browser = None;
         self.pending = None;
         self.deferred_action = None;
@@ -314,6 +329,7 @@ impl ProjectFcgApp {
 
     /// The window is closing normally: nothing to recover.
     pub fn session_closing(&mut self) {
+        for t in &mut self.workspace.tabs {t.session_closing();}
         if let Some(w) = &self.safety.writer {
             w.closed.store(true, Ordering::SeqCst);
         }

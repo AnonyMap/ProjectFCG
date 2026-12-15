@@ -2,6 +2,17 @@
 
 What each version added, newest first, with the bugs that reviews and fuzzing found along the way. The [README](../README.md) describes the app as it is now.
 
+## 0.18.0 — Project tabs, spreadsheet editing and schedule sharing
+
+- Open multiple plans in desktop tabs, each with its own undo history and recovery copy. Compare earlier versions with the current plan and open a copy in a new tab.
+- Shift-select a block of task cells to copy, cut, paste or fill down. If a value fails validation, the entire block stays unchanged.
+- Import the first worksheet of an Excel workbook and export task tables to Excel. Keep the native project file for resources, calendars, baselines and other details outside the task table.
+- Export a calendar with separate events for split work, or a milestone timeline as an SVG for presentations.
+- Save workspace layouts and report templates, customize shortcuts and choose currency and number formats per project.
+- Preview printed schedules and start each phase on a new page.
+- Pause AutoSave when an open file moves, preserve resource calendars in inserted plans and MPP imports, and account for weekend work in cash flow and capacity reports.
+- Compare scenarios against the current manual schedule and undo a Monte Carlo estimate drag in one step.
+
 ## 0.17.0 — Monte Carlo simulation and planning reports
 
 - Forecast delivery with 100 to 10,000 trials, custom task ranges, linked risks, a finish-date histogram and P50, P80, P90 and P95 dates. Check the chance of meeting a target and see which tasks are most often critical.

@@ -265,7 +265,7 @@ fn statistics(app: &mut ProjectFcgApp, ctx: &egui::Context) {
         return;
     }
     let p = &app.project;
-    let money = |v: f64| crate::resources::fmt_money(v, &p.settings.currency_symbol);
+    let money = |v: f64| p.settings.money(v);
     let days = |m: i64| p.format_duration_minutes(m, crate::duration::DurUnit::Day);
     let hours = |m: i64| p.format_duration_minutes(m, crate::duration::DurUnit::Hour);
     let tops: Vec<usize> = (0..p.tasks.len()).filter(|&i| p.parent_of(i).is_none()).collect();

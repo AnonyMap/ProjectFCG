@@ -223,7 +223,9 @@ fn process_running(session: &str) -> bool {
 /// A new session id: unique per window (process id and start time).
 pub fn new_session_id() -> String {
     let ms = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0);
-    format!("{}-{ms}", std::process::id())
+    static SEQUENCE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let n = SEQUENCE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    format!("{}-{ms}-{n}", std::process::id())
 }
 
 // ---------------------------------------------------------------------------

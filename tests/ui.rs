@@ -538,8 +538,9 @@ fn clicking_triangle_collapses_summary() {
 fn copy_paste_preserves_internal_links() {
     let mut h = three_tasks();
     let name = h.col(ColumnId::Name);
-    h.click(h.cell(0, name));
-    h.click_m(h.cell(1, name), shift());
+    // Whole rows carry links. Vertical cell ranges carry values only.
+    h.click(h.row_header(0));
+    h.click_m(h.row_header(1), shift());
     h.key(Key::F2, ctrl()); // link 1→2
     h.key(Key::C, ctrl());
     h.click(h.cell(3, name)); // blank row
@@ -2173,4 +2174,91 @@ fn failed_save_as_preserves_untitled_project() {
     assert!(!app.save_to(std::path::PathBuf::from("Cargo.toml/Apollo.pfcg")));
     assert_eq!(app.project.title, "Project1");
     assert!(app.dirty && app.path.is_none());
+}
+
+#[test]
+fn cell_cut_clears_a_block_and_undo_restores_it_without_deleting_rows() {
+    let mut h = three_tasks();
+    let before = h.app.project.clone();
+    h.click(h.cell(0, h.col(ColumnId::Name)));
+    h.key(Key::ArrowRight, shift());
+    h.key(Key::ArrowDown, shift());
+    h.frame(vec![Event::Cut]);
+    assert_eq!(h.names(), vec!["", "", "Test"]);
+    assert_eq!(h.app.project.tasks[0].uid, before.tasks[0].uid);
+    h.key(Key::Z, ctrl());
+    assert_eq!(h.app.project, before);
+}
+
+#[test]
+fn row_headers_cancel_the_column_selection() {
+    let mut h = three_tasks();
+    h.click(h.cell(0, h.col(ColumnId::Name)));
+    h.key(Key::ArrowRight, shift());
+    assert!(h.app.workspace.first_col.is_some());
+    h.click(h.row_header(0));
+    h.click_m(h.row_header(1), shift());
+    assert_eq!(h.app.workspace.first_col, None);
+    assert!(h.app.row_selected);
+}
+
+#[test]
+fn pasting_foreign_whole_tasks_never_overwrites_cells_or_replays_old_tasks() {
+    let mut h = three_tasks();
+    h.click(h.cell(0, h.col(ColumnId::Name)));
+    h.key(Key::C, ctrl());
+    h.app.project_tab(projectfcg::app::sample::software_release(), false);
+    h.app.select_index(1);
+    h.app.execute(projectfcg::app::commands::Command::Copy, &h.ctx);
+    let text = h.app.workspace.copied.clone();
+    assert!(h.app.switch_tab(0));
+    let generation = h.app.history.generation();
+    let before = h.app.project.clone();
+    h.app.execute(projectfcg::app::commands::Command::Paste, &h.ctx);
+    assert_eq!(h.app.project, before);
+    h.frame(vec![Event::Paste(text)]);
+    assert_eq!(h.app.project, before);
+    assert_eq!(h.app.history.generation(), generation);
+    assert!(h.app.status.contains("another plan"));
+}
+
+#[test]
+fn vertical_cell_ranges_do_not_cut_whole_tasks() {
+    let mut h = three_tasks();
+    let name = h.col(ColumnId::Name);
+    h.click(h.cell(0, name));
+    h.key(Key::ArrowDown, shift());
+    h.key(Key::C, ctrl());
+    assert_eq!(h.app.workspace.copied, "Design\nBuild");
+    h.key(Key::X, ctrl());
+    assert_eq!(h.names(), vec!["", "", "Test"]);
+    h.key(Key::V, ctrl());
+    assert_eq!(h.names(), vec!["Design", "Build", "Test"]);
+}
+
+#[test]
+fn ctrl_click_across_columns_starts_a_fresh_cell_selection() {
+    let mut h = three_tasks();
+    for row in [0, 2] {
+        h.app.project.set_field_text(row, projectfcg::ops::Field::Duration, "3d").unwrap();
+    }
+    h.click(h.cell(0, h.col(ColumnId::Name)));
+    h.click_m(h.cell(2, h.col(ColumnId::Duration)), ctrl());
+    assert_eq!(h.app.selected_rows(), vec![2]);
+    h.key(Key::X, ctrl());
+    assert_eq!(h.names(), vec!["Design", "Build", "Test"]);
+    assert_eq!(h.app.project.tasks[0].duration.minutes, 1440);
+    assert_eq!(h.app.project.tasks[2].duration.minutes, 480);
+}
+
+#[test]
+fn plain_click_cancels_a_previous_block() {
+    let mut h = three_tasks();
+    h.click(h.cell(0, h.col(ColumnId::Name)));
+    h.key(Key::ArrowRight, shift());
+    h.key(Key::ArrowDown, shift());
+    assert!(h.app.workspace.first_col.is_some());
+    h.click(h.cell(2, h.col(ColumnId::Duration)));
+    assert_eq!(h.app.workspace.first_col, None);
+    assert_eq!(h.app.selected_rows(), vec![2]);
 }

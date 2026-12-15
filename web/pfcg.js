@@ -13,24 +13,33 @@ window.addEventListener('beforeunload', (e) => { if (pfcgDirty) { e.preventDefau
 // Alt+arrows/Home/End/PgUp/PgDn (the app's scrolling, not back/forward or
 // the home page). The app still receives every one of them. Never Ctrl+C/
 // V/X: the clipboard needs the browser's own copy and paste.
+// Only advertise letter combinations handled here. In particular, leave
+// private windows, restore/close tab, reload and quit to the browser.
+const PFCG_CUSTOM_KEYS = new Set(['d', 'f', 'g', 'l', 'y']);
+function pfcg_shortcut_allowed(letter) {
+  return PFCG_CUSTOM_KEYS.has(letter.toLowerCase());
+}
 window.addEventListener('keydown', (e) => {
   const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
   const ctrl = (e.ctrlKey || e.metaKey) && !e.altKey;
   const fkey = /^F([1-9]|10|12)$/.test(k);
-  const ctrlKey = ctrl && ['a', 'd', 'e', 'f', 'g', 'h', 'j', 'k', 'l', 'u', 'y', '-', '_', '=', '+', '0', '/', '>', '<', ',', '.'].includes(k);
+  const ctrlKey = ctrl && (pfcg_shortcut_allowed(k) || ['a', 'e', 'h', 'j', 'k', 'u', '-', '_', '=', '+', '0', '/', '>', '<', ',', '.'].includes(k));
   const altNav = e.altKey && !e.ctrlKey && ['ArrowLeft', 'ArrowRight', 'Home', 'End', 'PageUp', 'PageDown'].includes(k);
   if (fkey || ctrlKey || altNav) e.preventDefault();
 }, true);
 
 const PFCG_TYPES = {
-  project: [{ description: 'Projects (ProjectFCG, MPP, XML)', accept: { 'application/octet-stream': ['.pfcg', '.ganttry', '.gantry', '.xml', '.mpp'] } }],
+  project: [{ description: 'Projects (ProjectFCG, MPP, XML, Excel)', accept: { 'application/octet-stream': ['.pfcg', '.ganttry', '.gantry', '.xml', '.mpp', '.xlsx'] } }],
+  xlsx: [{ description: 'Export Excel', accept: { 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': ['.xlsx'] } }],
+  ics: [{ description: 'Export Calendar', accept: { 'text/calendar': ['.ics'] } }],
+  svg: [{ description: 'Milestone Timeline', accept: { 'image/svg+xml': ['.svg'] } }],
   pfcg: [{ description: 'ProjectFCG project', accept: { 'application/octet-stream': ['.pfcg'] } }],
   csv: [{ description: 'CSV', accept: { 'text/csv': ['.csv'] } }],
   xml: [{ description: 'MS Project XML', accept: { 'application/xml': ['.xml'] } }],
   pdf: [{ description: 'PDF', accept: { 'application/pdf': ['.pdf'] } }],
   png: [{ description: 'PNG image', accept: { 'image/png': ['.png'] } }],
 };
-const PFCG_ACCEPT = { project: '.pfcg,.ganttry,.gantry,.xml,.mpp', csv: '.csv' };
+const PFCG_ACCEPT = { project: '.pfcg,.ganttry,.gantry,.xml,.mpp,.xlsx', csv: '.csv' };
 
 function pfcg_can_save_in_place() { return 'showSaveFilePicker' in window; }
 function pfcg_has_handle() { return pfcgHandle !== null; }
@@ -86,7 +95,9 @@ async function pfcg_pick_destination(name, kind) {
   if (!pfcg_can_save_in_place()) return { name };
   try {
     const handle = await window.showSaveFilePicker({ id: 'pfcg-' + kind, suggestedName: name, types: PFCG_TYPES[kind] || [] });
-    return { name: handle.name, handle };
+    const sameFile = kind === 'pfcg' && pfcgHandle !== null &&
+      (handle === pfcgHandle || (typeof handle.isSameEntry === 'function' && await handle.isSameEntry(pfcgHandle)));
+    return { name: handle.name, handle, sameFile };
   } catch (e) { if (e.name === 'AbortError') return null; throw e; }
 }
 

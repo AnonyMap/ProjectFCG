@@ -185,3 +185,17 @@ fn nearly_nonworking_calendar_gives_sane_dates() {
     let (s, f) = (p.tasks[0].calc.start.unwrap(), p.tasks[0].calc.finish.unwrap());
     assert!((f - s).num_days() < 3650, "1-day task runs {s} .. {f}");
 }
+
+#[test]
+fn context_menu_inside_a_block_cuts_cells_without_removing_tasks() {
+    let mut h = H::new(three());
+    h.app.select_index(0);
+    h.app.active_col = 2;
+    h.app.move_active(1, 1, true);
+    let r = h.app.last_table_rect;
+    let row0 = pos2(r.left() + 200.0, r.top() + projectfcg::app::theme::header_h() + projectfcg::app::theme::row_h() / 2.0);
+    h.click(row0, PointerButton::Secondary);
+    h.click(pos2(row0.x + 20.0, row0.y + 8.0), PointerButton::Primary);
+    let names: Vec<_> = h.app.project.tasks.iter().map(|t| t.name.as_str()).collect();
+    assert_eq!(names, vec!["", "", "Test"]);
+}

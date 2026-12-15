@@ -1,5 +1,6 @@
 //! The desktop application (egui/eframe).
 
+pub mod workspace;
 pub mod analysis_ui;
 pub mod bars;
 pub mod calendar_view;
@@ -186,6 +187,7 @@ pub fn filter_matches(p: &Project, i: usize, f: Filter) -> bool {
 
 /// The main view (View tab ▸ Task Views / Resource Views).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[derive(serde::Serialize,serde::Deserialize)]
 pub enum MainView {
     #[default]
     Gantt,
@@ -247,10 +249,12 @@ pub enum PendingAction {
     OpenRecovered(usize),
     /// A file dropped onto the web page: its name and contents.
     OpenBytes(String, Vec<u8>),
+    CloseTab,
     Quit,
 }
 
 pub struct ProjectFcgApp {
+    pub workspace:workspace::Workspace,
     pub analysis: analysis_ui::Panel,
     pub scenarios: crate::scenarios::Panel,
     pub project: Project,
@@ -365,6 +369,7 @@ impl ProjectFcgApp {
             .position(|(c, _)| *c == ColumnId::Name)
             .unwrap_or(0);
         let mut app = ProjectFcgApp {
+            workspace: Default::default(),
             project,
             history: History::default(),
             path: None,
@@ -565,6 +570,7 @@ impl ProjectFcgApp {
     }
 
     pub fn select_single(&mut self, row: RowRef) {
+        self.workspace.first_col=None;
         self.active_row = row;
         self.selected = match row {
             RowRef::Task(u) => vec![u],
@@ -729,6 +735,8 @@ impl ProjectFcgApp {
 
     pub fn replace_project(&mut self, p: Project, path: Option<PathBuf>) {
         let mut fresh = ProjectFcgApp::new(p);
+        fresh.workspace.tabs=std::mem::take(&mut self.workspace.tabs);
+        fresh.workspace.index=self.workspace.index;
         fresh.path = path;
         fresh.view = self.view.clone();
         // filters and groups name this file's tasks, filters and resources
@@ -764,6 +772,7 @@ impl ProjectFcgApp {
     /// A file's contents without a path (dropped onto the web page): a
     /// plan or Project XML. Save will ask where to save it.
     pub fn open_bytes(&mut self, name: String, bytes: Vec<u8>) {
+        if name.to_lowercase().ends_with(".xlsx") { return self.open_workbook(&bytes); }
         if name.to_lowercase().ends_with(".mpp") { return self.open_mpp(&bytes); }
         #[cfg(target_arch = "wasm32")]
         self.web_dropped(name, bytes);
@@ -782,6 +791,13 @@ impl ProjectFcgApp {
     }
 
     pub fn open_path(&mut self, path: PathBuf) {
+        if self.other_tab_owns(&path) { self.error("This file is already open in another tab."); return; }
+        if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("xlsx")) {
+            return match std::fs::read(&path) {
+                Ok(bytes) => self.open_workbook(&bytes),
+                Err(e) => self.error(e.to_string()),
+            };
+        }
         if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("mpp")) {
             return match std::fs::read(&path) {
                 Ok(bytes) => self.open_mpp(&bytes),
@@ -821,17 +837,24 @@ impl ProjectFcgApp {
         } else {
             path
         };
+        if self.other_tab_owns(&path) { self.error("This file is already open in another tab."); return false; }
         let original = self.project.title.clone();
+        let previous_id = self.project.calendar_id;
+        if self.path.as_deref().is_some_and(|old| !workspace::same_destination(old, &path)) {
+            self.project.calendar_id = Project::fresh_calendar_id();
+        }
         Self::apply_file_title(&mut self.project.title, &path);
         match crate::io::save(&self.project, &path) {
             Ok(()) => {
                 self.set_status(format!("Saved {}", path.display()));
                 self.path = Some(path);
+                self.autosave.paused = false;
                 self.dirty = false;
                 true
             }
             Err(e) => {
                 self.project.title = original;
+                self.project.calendar_id = previous_id;
                 self.error(e);
                 false
             }
@@ -853,6 +876,12 @@ impl ProjectFcgApp {
         if self.web.busy {
             self.set_status("Wait for the current file operation to finish, then try again.");
             return;
+        }
+        if matches!(action, PendingAction::Quit) {
+            self.workspace.skip_quit_prompt = false;
+            for tab in &mut self.workspace.tabs {
+                tab.workspace.skip_quit_prompt = false;
+            }
         }
         if self.dirty {
             self.pending = Some(action);
@@ -884,7 +913,20 @@ impl ProjectFcgApp {
             PendingAction::OpenPath(p) => self.open_path(p),
             PendingAction::OpenRecovered(i) => self.open_recovered_now(i),
             PendingAction::OpenBytes(name, bytes) => self.open_bytes(name, bytes),
+            PendingAction::CloseTab => self.close_current_tab(),
             PendingAction::Quit => {
+                if let Some(i) = self.workspace.tabs.iter().position(|t| t.dirty && !t.workspace.skip_quit_prompt) {
+                    let target = if i >= self.workspace.index { i + 1 } else { i };
+                    if !self.switch_tab(target) {
+                        self.pending = None;
+                        self.dialogs.save_prompt = false;
+                        self.set_status("Quit cancelled. Finish editing or wait for leveling, then try again.");
+                        return;
+                    }
+                    self.pending=Some(PendingAction::Quit);
+                    self.dialogs.save_prompt=true;
+                    return;
+                }
                 self.allow_close = true;
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             }
@@ -916,7 +958,7 @@ impl ProjectFcgApp {
                 d.set_title("Import Jira CSV").add_filter("CSV", &["csv"])
             } else {
                 d.set_title("Open")
-                    .add_filter("Projects (ProjectFCG, MPP, XML)", &[crate::io::EXTENSION, crate::io::LEGACY_EXTENSIONS[0], crate::io::LEGACY_EXTENSIONS[1], "xml", "mpp"])
+                    .add_filter("Projects (ProjectFCG, MPP, XML, Excel)", &[crate::io::EXTENSION, crate::io::LEGACY_EXTENSIONS[0], crate::io::LEGACY_EXTENSIONS[1], "xml", "mpp", "xlsx"])
                     .add_filter("ProjectFCG project", &[crate::io::EXTENSION, crate::io::LEGACY_EXTENSIONS[0], crate::io::LEGACY_EXTENSIONS[1]])
                     .add_filter("MS Project XML", &["xml"])
             };
@@ -941,7 +983,7 @@ impl ProjectFcgApp {
     pub fn pick_save(&mut self, purpose: filebrowser::Mode) {
         #[cfg(target_arch = "wasm32")]
         match purpose {
-            filebrowser::Mode::SaveAs => self.web_save_as(),
+            filebrowser::Mode::SaveAs => self.web_save_as(true),
             p => self.web_export(p),
         }
         #[cfg(not(target_arch = "wasm32"))]
@@ -951,6 +993,9 @@ impl ProjectFcgApp {
     #[cfg(not(target_arch = "wasm32"))]
     fn pick_save_native(&mut self, purpose: filebrowser::Mode) {
         let (ext, filter_name, default_name) = match purpose {
+            filebrowser::Mode::ExportWorkbook => ("xlsx", "Export Excel", format!("{}.xlsx", self.project.title)),
+            filebrowser::Mode::ExportCalendar => ("ics", "Export Calendar", format!("{}.ics", self.project.title)),
+            filebrowser::Mode::ExportTimeline => ("svg", "Milestone Timeline", format!("{}.svg", self.project.title)),
             filebrowser::Mode::ExportCsv => ("csv", "CSV", format!("{}.csv", self.project.title)),
             filebrowser::Mode::ExportJiraCsv => ("csv", "CSV", format!("{} - Jira.csv", self.project.title)),
             filebrowser::Mode::ExportRisksCsv => ("csv", "CSV", format!("{} - Risks.csv", self.project.title)),
@@ -991,37 +1036,60 @@ impl ProjectFcgApp {
     }
 
     pub fn finish_save_dialog(&mut self, purpose: filebrowser::Mode, path: PathBuf) {
+        let path = if !purpose.is_open() && path.extension().is_none() {
+            path.with_extension(purpose.ext())
+        } else {
+            path
+        };
+        if !purpose.is_open() && purpose != filebrowser::Mode::SaveAs
+            && (self.other_tab_owns(&path) || self.path.as_deref().is_some_and(|p| workspace::same_destination(p, &path))) {
+            self.error("Choose a different export name. This file is open as a project.");
+            return;
+        }
         match purpose {
+            filebrowser::Mode::ExportWorkbook => {
+                match crate::exchange::workbook(&self.project).and_then(|bytes|crate::recovery::write_atomic(&path,&bytes).map_err(|e|e.to_string())) {
+                    Ok(()) => self.set_status(format!("Exported {}", path.display())),
+                    Err(e) => self.error(e),
+                }
+            }
+            filebrowser::Mode::ExportCalendar => {
+                match Ok::<_, String>(crate::exchange::calendar(&self.project).into_bytes()).and_then(|bytes|crate::recovery::write_atomic(&path,&bytes).map_err(|e|e.to_string())) {
+                    Ok(()) => self.set_status(format!("Exported {}", path.display())),
+                    Err(e) => self.error(e),
+                }
+            }
+            filebrowser::Mode::ExportTimeline => {
+                match crate::exchange::timeline(&self.project).map(String::into_bytes).and_then(|bytes|crate::recovery::write_atomic(&path,&bytes).map_err(|e|e.to_string())) {
+                    Ok(()) => self.set_status(format!("Exported {}", path.display())),
+                    Err(e) => self.error(e),
+                }
+            }
             filebrowser::Mode::ExportCsv => {
-                let path = if path.extension().is_none() { path.with_extension("csv") } else { path };
                 match crate::recovery::write_atomic(&path, crate::io::to_csv(&self.project).as_bytes()) {
                     Ok(()) => self.set_status(format!("Exported {}", path.display())),
                     Err(e) => self.error(format!("Couldn't export: {e}")),
                 }
             }
             filebrowser::Mode::ExportRisksCsv => {
-                let path = if path.extension().is_none() { path.with_extension("csv") } else { path };
                 match crate::recovery::write_atomic(&path, self.project.risks_csv().as_bytes()) {
                     Ok(()) => self.set_status(format!("Exported {} risk(s) to {}", self.project.risks.len(), path.display())),
                     Err(e) => self.error(format!("Couldn't export: {e}")),
                 }
             }
             filebrowser::Mode::ExportJiraCsv => {
-                let path = if path.extension().is_none() { path.with_extension("csv") } else { path };
                 match crate::recovery::write_atomic(&path, crate::jira::export_csv(&self.project).as_bytes()) {
                     Ok(()) => self.set_status(format!("Exported {} tickets to {}", self.project.tickets.len(), path.display())),
                     Err(e) => self.error(format!("Couldn't export: {e}")),
                 }
             }
             filebrowser::Mode::ExportXml => {
-                let path = if path.extension().is_none() { path.with_extension("xml") } else { path };
                 match crate::recovery::write_atomic(&path, crate::mspdi::to_xml(&self.project).as_bytes()) {
                     Ok(()) => self.set_status(format!("Saved {} as Project XML", path.display())),
                     Err(e) => self.error(format!("Couldn't save: {e}")),
                 }
             }
             filebrowser::Mode::ExportPdf => {
-                let path = if path.extension().is_none() { path.with_extension("pdf") } else { path };
                 let pdf = print::print_pdf(self, &self.print_options);
                 match crate::recovery::write_atomic(&path, &pdf) {
                     Ok(()) => self.set_status(format!("Saved {}", path.display())),
@@ -1029,7 +1097,6 @@ impl ProjectFcgApp {
                 }
             }
             filebrowser::Mode::ExportPng => {
-                let path = if path.extension().is_none() { path.with_extension("png") } else { path };
                 if let Picture::Ready(bytes) = std::mem::take(&mut self.picture) {
                     match crate::recovery::write_atomic(&path, &bytes) {
                         Ok(()) => self.set_status(format!("Saved the picture as {}", path.display())),
@@ -1135,6 +1202,9 @@ impl ProjectFcgApp {
                 _ => {}
             }
         }
+        if matches!(cmd, Copy | Cut | DeleteKey) && self.block_selected() {
+            return self.edit_block(ctx, cmd);
+        }
         if cmd == DeleteKey {
             let on_name = self.columns.get(self.active_col).is_some_and(|c| c.id == ColumnId::Name);
             let sheet = self.view.main == MainView::Gantt || self.view.main == MainView::TaskUsage;
@@ -1224,6 +1294,7 @@ impl ProjectFcgApp {
                     self.fix_selection_after_delete(rows[0]);
                 }
             }
+            Paste if self.clipboard.is_empty() && !self.workspace.copied.is_empty() => { self.paste_cells(&self.workspace.copied.clone()); }
             Paste => self.paste_tasks(),
             FillDown => self.fill_down(),
             ResetField => {
@@ -1234,11 +1305,13 @@ impl ProjectFcgApp {
             }
             EditCell => self.begin_edit(None),
             SelectAll => {
+                self.workspace.first_col = None;
                 self.selected = self.project.tasks.iter().map(|t| t.uid).collect();
                 self.row_selected = true;
             }
             DeleteKey => {} // routed above
             SelectRow => {
+                self.workspace.first_col = None;
                 if let RowRef::Task(u) = self.active_row {
                     self.selected = vec![u];
                     self.row_selected = true;
@@ -1675,6 +1748,7 @@ impl ProjectFcgApp {
             SetTable(t) => {
                 self.commit_edit();
                 let k = self.prefs.text_size / theme::DEFAULT_TEXT_SIZE;
+                self.workspace.first_col = None;
                 self.columns = t
                     .columns()
                     .into_iter()
@@ -1995,14 +2069,14 @@ impl ProjectFcgApp {
         let uids: std::collections::HashSet<u32> = self.clipboard.iter().map(|t| t.uid).collect();
         self.clipboard_assignments = self.project.assignments.iter().filter(|a| uids.contains(&a.task)).cloned().collect();
         // Also put a tab-separated version on the system clipboard.
-        let mut tsv = String::new();
+        let mut tsv = format!("{}\n", workspace::TASK_HEADER);
         for &i in &idxs {
             let cols = [ColumnId::Name, ColumnId::Duration, ColumnId::Start, ColumnId::Finish, ColumnId::Predecessors];
-            let line: Vec<String> = cols.iter().map(|c| columns::cell_text(&self.project, i, *c)).collect();
+            let line: Vec<String> = cols.iter().map(|c| workspace::clipboard_text(columns::cell_text(&self.project, i, *c))).collect();
             tsv.push_str(&line.join("\t"));
             tsv.push('\n');
         }
-        ctx.copy_text(tsv);
+        self.publish_copy(ctx, tsv);
         self.set_status(format!("Copied {} task(s)", self.clipboard.len()));
     }
 
@@ -2076,10 +2150,15 @@ impl ProjectFcgApp {
         if rows.len() < 2 || col.edit_kind() == columns::EditKind::ReadOnly {
             return;
         }
-        let src = columns::edit_text(&self.project, rows[0], col);
+        let a=self.workspace.first_col.unwrap_or(self.active_col);
+        let Some(range)=self.columns.get(a.min(self.active_col)..=a.max(self.active_col)) else{return};
+        if range.iter().any(|c|c.id.edit_kind()==columns::EditKind::ReadOnly){
+            self.error("Select only editable columns.");return
+        }
+        let src:Vec<_>=range.iter().map(|c|(c.id,columns::edit_text(&self.project,rows[0],c.id))).collect();
         self.edit_project("Fill Down", |p| {
             for &r in &rows[1..] {
-                columns::set_cell(p, r, col, &src)?;
+                for (c,v) in &src {columns::set_cell(p,r,*c,v)?;}
             }
             Ok(())
         });
@@ -2179,7 +2258,7 @@ impl ProjectFcgApp {
     /// Move the active cell by rows (in display order) and columns.
     pub fn move_active(&mut self, drow: i32, dcol: i32, extend: bool) {
         // moving between cells selects cells again (Shift+arrows extends rows)
-        if !extend {
+        if !extend || dcol != 0 {
             self.row_selected = false;
         }
         let rows = self.display_rows();
@@ -2203,7 +2282,9 @@ impl ProjectFcgApp {
         } else {
             RowRef::Blank
         };
-        let ncols = self.columns.len() as i32;
+        if extend && !self.row_selected { self.workspace.first_col.get_or_insert(self.active_col); }
+        else { self.workspace.first_col=None; }
+        let ncols = self.columns.len().max(1) as i32;
         self.active_col = (self.active_col as i32 + dcol).clamp(0, ncols - 1) as usize;
         if extend {
             if let (RowRef::Task(u), Some(anchor)) = (new_row, self.anchor) {
@@ -2253,10 +2334,9 @@ impl ProjectFcgApp {
         self.poll_jobs(&ctx);
         self.autosave_tick(&ctx);
         // Window close: ask to save.
-        if ctx.input(|i| i.viewport().close_requested()) && !self.allow_close && self.dirty {
+        if ctx.input(|i| i.viewport().close_requested()) && !self.allow_close && (self.dirty || self.workspace.tabs.iter().any(|t|t.dirty) || self.edit.is_some() || self.sheet.edit.is_some()) {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-            self.pending = Some(PendingAction::Quit);
-            self.dialogs.save_prompt = true;
+            if self.commit_edit() && self.res_commit_edit() { self.guarded(PendingAction::Quit,&ctx); }
         }
         // Files dropped onto the window open like File ▸ Open (in a
         // browser they're read first: see web.rs).
@@ -2278,18 +2358,21 @@ impl ProjectFcgApp {
             });
         }
         // Alt+Q: Search, from anywhere (as in Office)
-        if self.analysis.tab.is_none() && !self.dialogs.any_modal_open() && ctx.input_mut(|i| i.consume_key(egui::Modifiers::ALT, egui::Key::Q)) {
+        if self.workspace.panel.is_none() && self.analysis.tab.is_none() && !self.dialogs.any_modal_open() && ctx.input_mut(|i| i.consume_key(egui::Modifiers::ALT, egui::Key::Q)) {
             // the chord can also arrive as typed text ("q", or "œ" on a Mac)
             ctx.input_mut(|i| i.events.retain(|e| !matches!(e, egui::Event::Text(_))));
             self.focus_search(&ctx);
         }
         // Ctrl+E: search the plan (Outlook's search-mail key)
-        if self.analysis.tab.is_none() && !self.dialogs.any_modal_open() && ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::E)) {
+        if self.workspace.panel.is_none() && self.analysis.tab.is_none() && !self.dialogs.any_modal_open() && ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::E)) {
             ctx.input_mut(|i| i.events.retain(|e| !matches!(e, egui::Event::Text(_))));
             self.focus_item_search(&ctx, None);
         }
-        self.global_keys(&ctx);
-        self.handle_keyboard(&ctx);
+        if self.workspace.panel.is_none() && self.analysis.tab.is_none() && !self.dialogs.any_modal_open()
+            && self.file_browser.is_none() && !self.custom_key(&ctx) {
+            self.global_keys(&ctx);
+            self.handle_keyboard(&ctx);
+        }
         self.update_title(&ctx);
         // Copy Picture: the screenshot asked for last frame
         if let Picture::Requested(slot) = &self.picture {
@@ -2314,6 +2397,7 @@ impl ProjectFcgApp {
             .exact_size(28.0 + GROUP_ROW_H)
             .frame(egui::Frame::new().fill(theme::pal().ribbon))
             .show(ui, |ui| ribbon::show(self, ui));
+        workspace::tabs(self,ui);
         egui::Panel::bottom("status")
             .exact_size(24.0)
             .frame(
@@ -2341,6 +2425,7 @@ impl ProjectFcgApp {
         }
         egui::CentralPanel::no_frame().show(ui, |ui| self.main_view(ui));
 
+        workspace::show(self,&ctx);
         analysis_ui::show(self, &ctx);
         dialogs::show_all(self, &ctx);
         format_dialogs::show_all(self, &ctx);
@@ -2644,6 +2729,9 @@ impl ProjectFcgApp {
             self.other_view_keys(ctx, &events);
             return;
         }
+        let cut_event = events.iter().any(|e| matches!(e, egui::Event::Cut));
+        let copy_event = events.iter().any(|e| matches!(e, egui::Event::Copy));
+        let paste_event=events.iter().any(|e|matches!(e,egui::Event::Paste(_)));
         for ev in events {
             match ev {
                 egui::Event::Key {
@@ -2652,6 +2740,10 @@ impl ProjectFcgApp {
                     modifiers,
                     ..
                 } => {
+                    if (modifiers.ctrl || modifiers.command) && ((paste_event && key == egui::Key::V)
+                        || (cut_event && key == egui::Key::X) || (copy_event && key == egui::Key::C)) {
+                        continue;
+                    }
                     // A character typed earlier in this frame opened a cell
                     // editor (fast typing, or a slow frame): the keys after
                     // it are the editor's, so Enter saves the value instead
@@ -2686,8 +2778,8 @@ impl ProjectFcgApp {
                         egui::Key::ArrowUp => self.move_active(-1, 0, shift),
                         egui::Key::ArrowLeft if ctrl => self.move_active(0, -1000, false),
                         egui::Key::ArrowRight if ctrl => self.move_active(0, 1000, false),
-                        egui::Key::ArrowLeft => self.move_active(0, -1, false),
-                        egui::Key::ArrowRight => self.move_active(0, 1, false),
+                        egui::Key::ArrowLeft => self.move_active(0, -1, shift),
+                        egui::Key::ArrowRight => self.move_active(0, 1, shift),
                         egui::Key::Home if ctrl => {
                             self.active_col = 0;
                             self.move_active(-(i32::MAX / 2), 0, shift);
@@ -2748,7 +2840,11 @@ impl ProjectFcgApp {
                 }
                 egui::Event::Copy => self.execute(Command::Copy, ctx),
                 egui::Event::Cut => self.execute(Command::Cut, ctx),
-                egui::Event::Paste(_) => self.execute(Command::Paste, ctx),
+                egui::Event::Paste(text) => {
+                    if !self.clipboard.is_empty() && (text.is_empty() || text.trim_end()==self.workspace.copied.trim_end()){
+                        self.execute(Command::Paste,ctx);
+                    }else if !text.is_empty(){self.paste_cells(&text);}
+                }
                 _ => {}
             }
         }
@@ -3010,6 +3106,11 @@ impl ProjectFcgApp {
         self.web_autosave();
         #[cfg(not(target_arch = "wasm32"))]
         if let Some(path) = self.path.clone() {
+            if self.other_tab_owns(&path) || !path.is_file() {
+                self.autosave.paused = true;
+                self.set_status("AutoSave paused. The file is missing or open in another tab. Use Save As to choose a new file.");
+                return;
+            }
             match crate::io::save(&self.project, &path) {
                 Ok(()) => {
                     self.dirty = false;

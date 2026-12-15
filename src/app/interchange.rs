@@ -184,6 +184,17 @@ impl ProjectFcgApp {
 }
 
 impl ProjectFcgApp {
+    pub fn open_workbook(&mut self, bytes: &[u8]) {
+        match crate::exchange::read_workbook(bytes) {
+            Ok(p) => {
+                self.replace_project(p, None);
+                self.dirty = true;
+                self.dialogs.message = Some(("Excel task import".into(), format!("Imported {} tasks from the first sheet. Resources, calendars and baselines are not imported. Review the recalculated schedule and save as a ProjectFCG file.", self.project.tasks.len())));
+            }
+            Err(e) => self.error(e),
+        }
+    }
+
     pub fn open_mpp(&mut self, bytes: &[u8]) {
         match crate::mpp::read(bytes) {
             Ok((p, report)) => {

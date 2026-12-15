@@ -566,19 +566,23 @@ impl Project {
         check_links(self)
     }
 
-    /// Format a task's predecessors as Project displays them: "2,3SS+1 day".
-    pub fn predecessors_text(&self, row: usize) -> String {
+    pub(crate) fn task_predecessors<'a>(&'a self, row: usize, format_lag: impl Fn(Lag) -> String + 'a) -> impl Iterator<Item = String> + 'a {
         self.tasks[row]
             .predecessors
             .iter()
-            .filter_map(|l| {
+            .filter_map(move |l| {
                 let id = self.id_of_uid(l.pred)?;
                 Some(if l.kind == LinkType::FS && l.lag.is_zero() {
                     id.to_string()
                 } else {
-                    format!("{}{}{}", id, l.kind.code(), l.lag.format(&self.settings.durations))
+                    format!("{}{}{}", id, l.kind.code(), format_lag(l.lag))
                 })
             })
+    }
+
+    /// Format a task's predecessors as Project displays them: "2,3SS+1 day".
+    pub fn predecessors_text(&self, row: usize) -> String {
+        self.task_predecessors(row, |lag| lag.format(&self.settings.durations))
             .chain(self.tasks[row].board_deps.iter().map(|d| {
                 let key = self.ticket_key(d.ticket);
                 if d.lag.is_zero() {

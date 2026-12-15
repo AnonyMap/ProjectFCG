@@ -125,6 +125,7 @@ pub struct OptionsDlg {
     pub effort_driven: bool,
     pub auto_add: bool,
     pub currency: String,
+    pub currency_digits:u8, pub currency_after:bool, pub group_digits:bool, pub number_digits:u8,
     /// Save ▸ AutoRecover every N minutes (0: off). A preference of this
     /// computer, not of the plan.
     pub autorecover: u32,
@@ -363,6 +364,7 @@ impl Dialogs {
             effort_driven: s.new_tasks_effort_driven,
             auto_add: s.auto_add_resources,
             currency: s.currency_symbol.clone(),
+            currency_digits:s.currency_digits, currency_after:s.currency_after, group_digits:s.group_digits, number_digits:s.number_digits,
             autorecover: 5,
             autosave: false,
             system_diagram: false,
@@ -451,7 +453,7 @@ fn assign_units_text(p: &Project, rtype: crate::model::ResourceType, a: &crate::
     match rtype {
         crate::model::ResourceType::Work => crate::resources::fmt_units(a.units),
         crate::model::ResourceType::Material => crate::duration::fmt_num(a.units),
-        crate::model::ResourceType::Cost => crate::resources::fmt_money(a.cost, &p.settings.currency_symbol),
+        crate::model::ResourceType::Cost => p.settings.editable_money(a.cost),
     }
 }
 
@@ -1528,7 +1530,19 @@ fn options(app: &mut ProjectFcgApp, ctx: &egui::Context) {
             ui.checkbox(&mut st.auto_add, "Automatically add new resources");
             ui.end_row();
             ui.label("Currency symbol:");
-            ui.add(egui::TextEdit::singleline(&mut st.currency).desired_width(60.0).char_limit(4));
+            ui.horizontal(|ui|{
+                ui.add(egui::TextEdit::singleline(&mut st.currency).desired_width(45.0).char_limit(4));
+                ui.checkbox(&mut st.currency_after,"After amount");
+                ui.checkbox(&mut st.group_digits,"Group thousands");
+            });
+            ui.end_row();
+            ui.label("Decimal places");
+            ui.horizontal(|ui|{
+                ui.label("Money");
+                ui.add(egui::DragValue::new(&mut st.currency_digits).range(0..=6));
+                ui.label("Number fields");
+                ui.add(egui::DragValue::new(&mut st.number_digits).range(0..=8));
+            });
             ui.end_row();
             ui.label("Save AutoRecover info every:");
             ui.horizontal(|ui| {
@@ -1639,6 +1653,10 @@ pub fn apply_options(app: &mut ProjectFcgApp) {
         s.new_tasks_effort_driven = s2.effort_driven;
         s.auto_add_resources = s2.auto_add;
         s.currency_symbol = s2.currency.trim().to_string();
+        s.currency_digits=s2.currency_digits;
+        s.currency_after=s2.currency_after;
+        s.group_digits=s2.group_digits;
+        s.number_digits=s2.number_digits;
         s.default_ev_method = s2.ev_method;
         s.ev_baseline = s2.ev_baseline.min(10);
         s.ev_terms = s2.ev_terms;
@@ -1849,8 +1867,9 @@ fn save_prompt(app: &mut ProjectFcgApp, ctx: &egui::Context) {
     }
     if no {
         app.dialogs.save_prompt = false;
-        app.dirty = false;
+        // A later prompt or the file picker can still be cancelled.
         if let Some(a) = app.pending.take() {
+            app.workspace.skip_quit_prompt = matches!(a, super::PendingAction::Quit);
             app.run_pending(a, ctx);
         }
         return;

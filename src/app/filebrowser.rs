@@ -9,6 +9,9 @@ use std::path::PathBuf;
 pub enum Mode {
     Open,
     SaveAs,
+    ExportWorkbook,
+    ExportCalendar,
+    ExportTimeline,
     ExportCsv,
     ExportRisksCsv,
     CompareProject,
@@ -22,6 +25,20 @@ pub enum Mode {
 }
 
 impl Mode {
+    pub(super) fn ext(self) -> &'static str {
+        match self {
+            Mode::ExportWorkbook => "xlsx",
+            Mode::ExportCalendar => "ics",
+            Mode::ExportTimeline => "svg",
+            Mode::ExportCsv | Mode::ExportRisksCsv | Mode::ImportJiraCsv | Mode::ExportJiraCsv => "csv",
+            Mode::ExportXml => "xml",
+            Mode::ExportPng => "png",
+            Mode::ExportPdf => "pdf",
+            _ => crate::io::EXTENSION,
+        }
+    }
+
+
     /// Picks an existing file (rather than naming a new one).
     pub fn is_open(self) -> bool {
         matches!(self, Mode::Open | Mode::CompareProject | Mode::InsertProject | Mode::ResourcePool | Mode::ImportJiraCsv)
@@ -72,16 +89,6 @@ impl FileBrowser {
         }
     }
 
-    fn ext(&self) -> &'static str {
-        match self.mode {
-            Mode::ExportCsv | Mode::ExportRisksCsv | Mode::ImportJiraCsv | Mode::ExportJiraCsv => "csv",
-            Mode::ExportXml => "xml",
-            Mode::ExportPng => "png",
-            Mode::ExportPdf => "pdf",
-            _ => crate::io::EXTENSION,
-        }
-    }
-
     fn refresh(&mut self) {
         if self.loaded_for.as_ref() == Some(&self.dir) {
             return;
@@ -114,6 +121,9 @@ impl FileBrowser {
             Mode::InsertProject => "Insert project snapshot",
             Mode::ResourcePool => "Update pool from project",
             Mode::SaveAs => "Save As",
+            Mode::ExportWorkbook => "Export Excel",
+            Mode::ExportCalendar => "Export Calendar",
+            Mode::ExportTimeline => "Milestone Timeline",
             Mode::ExportCsv => "Export as CSV",
             Mode::ExportRisksCsv => "Export Risk Register",
             Mode::ImportJiraCsv => "Import Jira CSV",
@@ -124,7 +134,7 @@ impl FileBrowser {
         };
         let mut outcome = Outcome::Open;
         let mut go_to: Option<PathBuf> = None;
-        let ext = self.ext();
+        let ext = self.mode.ext();
         let resp = egui::Modal::new(egui::Id::unique("file_browser")).show(ctx, |ui| {
             ui.set_width(560.0);
             ui.label(RichText::new(title).size(15.0).strong().color(pal().heading));
@@ -151,7 +161,7 @@ impl FileBrowser {
                     let matches = is_dir
                         || self.show_all
                         || if ext == crate::io::EXTENSION {
-                            crate::io::is_project_file(&name) || name.to_lowercase().ends_with(".mpp") || name.to_lowercase().ends_with(".xml")
+                            crate::io::is_project_file(&name) || (self.mode == Mode::Open && name.to_lowercase().ends_with(".xlsx")) || name.to_lowercase().ends_with(".mpp") || name.to_lowercase().ends_with(".xml")
                         } else {
                             name.to_lowercase().ends_with(&format!(".{ext}"))
                         };

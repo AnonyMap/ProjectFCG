@@ -612,8 +612,8 @@ pub fn cell_text(p: &Project, row: usize, col: ColumnId) -> String {
         ColumnId::ResourceNames => p.resource_names_text(row),
         ColumnId::ResourceInitials => p.resource_initials_text(row),
         ColumnId::Work => p.format_duration_minutes(c.work, DurUnit::Hour),
-        ColumnId::Cost => crate::resources::fmt_money(c.cost, &p.settings.currency_symbol),
-        ColumnId::FixedCost => crate::resources::fmt_money(t.fixed_cost, &p.settings.currency_symbol),
+        ColumnId::Cost => p.settings.money(c.cost),
+        ColumnId::FixedCost => p.settings.money(t.fixed_cost),
         ColumnId::TaskType => t.task_type.label().into(),
         ColumnId::EffortDriven => if t.effort_driven { "Yes" } else { "No" }.into(),
         ColumnId::Priority => t.priority.to_string(),
@@ -673,7 +673,7 @@ pub fn cell_text(p: &Project, row: usize, col: ColumnId) -> String {
 }
 
 fn money(p: &Project, v: f64) -> String {
-    crate::resources::fmt_money(v, &p.settings.currency_symbol)
+    p.settings.money(v)
 }
 
 /// SPI/CPI/TCPI: two decimals, blank until defined (Project shows 0.00).
@@ -709,7 +709,8 @@ pub fn edit_text(p: &Project, row: usize, col: ColumnId) -> String {
             (Some(crate::custom_fields::CustomValue::Date(d)), _) => fmt_datetime(*d),
             _ => p.custom_text(row, f),
         },
-        ColumnId::FixedCost => crate::duration::fmt_num(t.fixed_cost),
+        ColumnId::ResourceNames => p.editable_resource_names(row),
+        ColumnId::FixedCost => t.fixed_cost.to_string(),
         ColumnId::Mode => match t.mode {
             TaskMode::Auto => "Auto Scheduled".into(),
             TaskMode::Manual => "Manually Scheduled".into(),

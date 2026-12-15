@@ -194,3 +194,20 @@ fn saves_retain_ten_distinct_previous_versions() {
     assert_eq!(saved, (2..12).collect::<Vec<_>>());
     std::fs::remove_dir_all(d).unwrap();
 }
+
+#[test]
+fn frame_panic_immediately_recovers_inactive_tabs() {
+    let dir = tmp("background");
+    let mut app = ProjectFcgApp::new(plan());
+    app.safety.enable(Recovery::new(dir.clone()), dir.clone());
+    app.prefs.autorecover_minutes = 0;
+    app.project.manager = "Saved in background".into();
+    app.dirty = true;
+    let copy = dir.join(format!("{}.pfcg", app.safety.session));
+    app.project_tab(plan(), false);
+    app.safety.inject_frame_panics = 1;
+    frame(&mut app, &egui::Context::default());
+    assert_eq!(projectfcg::io::load(&copy).unwrap().manager, "Saved in background");
+    app.session_closing();
+    let _ = std::fs::remove_dir_all(dir);
+}

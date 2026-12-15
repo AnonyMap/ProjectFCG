@@ -5,7 +5,7 @@ use super::theme::*;
 use super::ProjectFcgApp;
 use crate::calendar::{Calendar, CalendarException};
 use crate::model::{fmt_date, parse_date, Accrue, LevelingOrder, ResourceType};
-use crate::resources::{fmt_money, fmt_units, parse_money, parse_rate, parse_units};
+use crate::resources::{fmt_units, parse_money, parse_rate, parse_units};
 use egui::RichText;
 use std::collections::HashMap;
 
@@ -50,7 +50,7 @@ pub struct LevelingDlg {
 impl super::dialogs::Dialogs {
     pub fn open_resource_info(&mut self, p: &crate::model::Project, row: usize) {
         let r = &p.resources[row];
-        let sym = &p.settings.currency_symbol;
+        let rate = |value| format!("{}/hr", p.settings.editable_money(value));
         let week = r.week.clone().unwrap_or_else(|| p.calendar.week.clone());
         self.resource_info = Some(ResInfoDlg {
             uid: r.uid,
@@ -61,9 +61,9 @@ impl super::dialogs::Dialogs {
             rtype: r.rtype,
             material: r.material_label.clone(),
             max_units: fmt_units(r.max_units),
-            std_rate: crate::resources::fmt_rate(r.std_rate, sym, r.rtype == ResourceType::Material),
-            ovt_rate: crate::resources::fmt_rate(r.ovt_rate, sym, false),
-            cost_per_use: fmt_money(r.cost_per_use, sym),
+            std_rate: if r.rtype == ResourceType::Material { p.settings.editable_money(r.std_rate) } else { rate(r.std_rate) },
+            ovt_rate: rate(r.ovt_rate),
+            cost_per_use: p.settings.editable_money(r.cost_per_use),
             accrue: r.accrue,
             notes: r.notes.clone(),
             custom_week: r.week.is_some(),
@@ -140,10 +140,10 @@ fn assign_window(app: &mut ProjectFcgApp, ctx: &egui::Context) {
                                     act = Some((if all { "remove" } else { "assign" }, r.uid));
                                 }
                                 let default = match (r.rtype, assigned.first()) {
-                                    (ResourceType::Cost, Some(&ai)) => fmt_money(app.project.assignments[ai].cost, &sym),
+                                    (ResourceType::Cost, Some(&ai)) => app.project.settings.editable_money(app.project.assignments[ai].cost),
                                     (ResourceType::Material, Some(&ai)) => crate::duration::fmt_num(app.project.assignments[ai].units),
                                     (ResourceType::Work, Some(&ai)) => fmt_units(app.project.assignments[ai].units),
-                                    (ResourceType::Cost, None) => fmt_money(0.0, &sym),
+                                    (ResourceType::Cost, None) => app.project.settings.money(0.0),
                                     (ResourceType::Material, None) => "1".into(),
                                     (ResourceType::Work, None) => "100%".into(),
                                 };
@@ -156,7 +156,7 @@ fn assign_window(app: &mut ProjectFcgApp, ctx: &egui::Context) {
                                     .iter()
                                     .map(|&ai| app.project.calc.assignments.get(ai).map_or(0.0, |c| c.cost))
                                     .sum();
-                                ui.label(if assigned.is_empty() { String::new() } else { fmt_money(cost, &sym) });
+                                ui.label(if assigned.is_empty() { String::new() } else { app.project.settings.money(cost) });
                                 ui.end_row();
                             }
                         });
@@ -454,6 +454,7 @@ fn resource_info(app: &mut ProjectFcgApp, ctx: &egui::Context) {
         }
         r.accrue = st.accrue;
         r.notes = st.notes.clone();
+        if week.is_none() { r.independent_calendar = false; }
         r.week = week;
         r.exceptions = st.exceptions.clone();
         Ok(())

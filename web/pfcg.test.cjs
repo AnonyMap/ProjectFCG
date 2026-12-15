@@ -23,7 +23,7 @@ function browser() {
   return {
     tab() {
       const context = vm.createContext({
-        crypto: webcrypto, localStorage, navigator: { locks }, window: { addEventListener() {} },
+        crypto: webcrypto, localStorage, navigator: { locks }, window: { addEventListener(type, fn) { this[type] = fn; } },
       });
       vm.runInContext(source, context);
       return context;
@@ -93,4 +93,31 @@ test('tabs have independent recovery copies and can discover closed and legacy c
   env.close(a);
   b.pfcg_store_set('projectfcg.autorecover', 'legacy');
   assert.deepEqual([...await env.tab().pfcg_recovery_keys()], [ka, 'projectfcg.autorecover']);
+});
+
+test('custom shortcuts exclude browser commands and only offer intercepted letters', () => {
+  const tab = browser().tab();
+  for (const key of 'NTWRQ') assert.equal(tab.pfcg_shortcut_allowed(key), false);
+  assert.equal(tab.pfcg_shortcut_allowed('L'), true);
+  for (const key of 'ABCDEFGHIJKLMNOPQRSTUVWXYZ') {
+    if (!tab.pfcg_shortcut_allowed(key)) continue;
+    for (const modifier of ['ctrlKey', 'metaKey']) {
+      let intercepted = false;
+      tab.window.keydown({ key, [modifier]: true, shiftKey: true,
+        preventDefault() { intercepted = true; } });
+      assert.equal(intercepted, true, key);
+    }
+  }
+});
+
+test('Save As distinguishes separate files even when names match', async () => {
+  const tab = browser().tab();
+  const original = file('Plan.pfcg', '{}');
+  tab.pfcg_accept_handle(original);
+  const dest = file('Plan.pfcg', '{}');
+  tab.window.showSaveFilePicker = async () => dest;
+  dest.isSameEntry = async other => other === original;
+  assert.equal((await tab.pfcg_pick_destination('Plan.pfcg', 'pfcg')).sameFile, true);
+  dest.isSameEntry = async () => false;
+  assert.equal((await tab.pfcg_pick_destination('Plan.pfcg', 'pfcg')).sameFile, false);
 });

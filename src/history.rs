@@ -149,6 +149,7 @@ fn same_rest(a: &Project, b: &Project) -> bool {
         custom_aliases,
         finish_date,
         risks,
+        calendar_id,
         planning,
         risk_settings,
         system,
@@ -172,6 +173,7 @@ fn same_rest(a: &Project, b: &Project) -> bool {
         && *custom_aliases == b.custom_aliases
         && *finish_date == b.finish_date
         && *risks == b.risks
+        && *calendar_id == b.calendar_id
         && *planning == b.planning
         && *risk_settings == b.risk_settings
         && *system == b.system
@@ -200,6 +202,7 @@ fn rest_of(p: &Project) -> Box<Project> {
         custom_aliases: p.custom_aliases.clone(),
         finish_date: p.finish_date,
         risks: p.risks.clone(),
+        calendar_id: p.calendar_id,
         planning: p.planning.clone(),
         risk_settings: p.risk_settings.clone(),
         system: p.system.clone(),
@@ -210,6 +213,8 @@ fn rest_of(p: &Project) -> Box<Project> {
 /// Move `src`'s "rest" fields into `dst`, returning `dst`'s old ones.
 fn swap_rest(dst: &mut Project, mut src: Box<Project>) -> Box<Project> {
     // these travel separately (or not at all): keep dst's
+    // Save As may have forked the file since this edit was recorded.
+    src.calendar_id = dst.calendar_id;
     std::mem::swap(&mut dst.tasks, &mut src.tasks);
     std::mem::swap(&mut dst.assignments, &mut src.assignments);
     std::mem::swap(&mut dst.tickets, &mut src.tickets);

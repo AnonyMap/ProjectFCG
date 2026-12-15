@@ -888,6 +888,7 @@ pub fn from_xml(xml: &str) -> Result<(Project, Vec<String>), String> {
     let mut warnings: Vec<String> = vec![];
     let start = date_time(root, "StartDate").unwrap_or_else(|| chrono::Local::now().date_naive().and_hms_opt(8, 0, 0).unwrap());
     let mut p = Project::new(start.date());
+    p.calendar_id = crate::io::imported_calendar_id(xml.as_bytes());
     p.start = start;
     p.title = text(root, "Title").map(str::to_string).or_else(|| text(root, "Name").map(|n| n.trim_end_matches(".xml").trim_end_matches(".mpp").to_string())).unwrap_or_else(|| "Imported project".into());
     p.manager = text(root, "Manager").unwrap_or("").to_string();

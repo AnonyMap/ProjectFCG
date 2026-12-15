@@ -59,6 +59,8 @@ pub struct Panel {
     findings: Vec<(usize, String)>,
     text: String,
     generation: u64,
+    // Keep the live drag out of the document and its undo history.
+    draft: Option<(usize, Estimate)>,
 }
 pub fn open(app: &mut ProjectFcgApp, tool: Tool) {
     if !app.commit_edit() || !app.res_commit_edit() {
@@ -184,6 +186,20 @@ fn range(ui: &mut Ui, e: &mut Estimate) {
     ui.add(DragValue::new(&mut e.low).range(1..=100).suffix("%"));
     ui.add(DragValue::new(&mut e.high).range(100..=500).suffix("%"));
 }
+impl Panel {
+    fn released_estimate(
+        &mut self,
+        p: &Project,
+        pointer_down: bool,
+    ) -> Option<(usize, Option<Estimate>)> {
+        if pointer_down {
+            return None;
+        }
+        let (i, estimate) = self.draft.take()?;
+        (p.tasks.get(i)?.estimate != Some(estimate)).then_some((i, Some(estimate)))
+    }
+}
+
 fn forecast_ui(ui: &mut Ui, s: &mut Panel, p: &Project) -> Option<(usize, Option<Estimate>)> {
     let mut change = None;
     let old = s.options;
@@ -209,10 +225,15 @@ fn forecast_ui(ui: &mut Ui, s: &mut Panel, p: &Project) -> Option<(usize, Option
                     let t=&p.tasks[i];
                     ui.push_id(i,|ui|ui.horizontal(|ui|{
                         let mut custom=t.estimate.is_some();
-                        let mut e=t.estimate.unwrap_or(s.options.fallback);
+                        let mut e = s.draft.filter(|(row, _)| *row == i)
+                            .map(|(_, value)| value).or(t.estimate).unwrap_or(s.options.fallback);
                         ui.checkbox(&mut custom,"Custom");
                         ui.add_enabled_ui(custom,|ui|ui.horizontal(|ui|range(ui,&mut e)));
-                        if custom.then_some(e)!=t.estimate { change=Some((i,custom.then_some(e))); }
+                        if custom != t.estimate.is_some() {
+                            change = Some((i, custom.then_some(e)));
+                        } else if custom && (Some(e) != t.estimate || s.draft.is_some_and(|d| d.0 == i)) {
+                            s.draft = Some((i, e));
+                        }
                         ui.label(format!("{}   {}",i+1,t.name));
                     }));
                 }
@@ -223,6 +244,10 @@ fn forecast_ui(ui: &mut Ui, s: &mut Panel, p: &Project) -> Option<(usize, Option
             ui.label("Each open event is sampled once. Its full schedule impact applies to each linked eligible task. Opportunities shorten work and issues are certain. Closed and realized risks are excluded. Avoid counting the same delay in both estimates and risks.");
         });
     });
+    // Commit on release even if the pointer has left the row.
+    if let Some(edit) = s.released_estimate(p, ui.input(|i| i.pointer.any_down())) {
+        change = Some(edit);
+    }
     if old != s.options {
         s.result = None;
         s.error = None;
@@ -401,4 +426,24 @@ fn histogram(ui: &mut Ui, f: &Forecast) {
     ui.weak(format!(
         "Earliest {first}    ·    Latest {last}    ·    {step} calendar day(s) per bar"
     ));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn estimate_drag_commits_only_the_final_value() {
+        let p = crate::app::sample::software_release();
+        let mut panel = Panel::default();
+        for low in (40..90).rev() {
+            panel.draft = Some((1, Estimate { low, high: 150 }));
+            assert!(panel.released_estimate(&p, true).is_none());
+        }
+        assert_eq!(
+            panel.released_estimate(&p, false),
+            Some((1, Some(Estimate { low: 40, high: 150 })))
+        );
+        assert!(panel.released_estimate(&p, false).is_none());
+    }
 }

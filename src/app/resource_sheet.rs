@@ -4,7 +4,7 @@ use super::commands::Command;
 use super::theme::*;
 use super::ProjectFcgApp;
 use crate::model::{Accrue, Project, ResourceType};
-use crate::resources::{fmt_money, fmt_rate, fmt_units, parse_money, parse_rate, parse_units};
+use crate::resources::{fmt_units, parse_money, parse_rate, parse_units};
 use egui::{pos2, vec2, Align2, FontId, Rect, Sense, Stroke, StrokeKind};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -80,7 +80,6 @@ impl ResCol {
 
 pub fn res_text(p: &Project, i: usize, c: ResCol) -> String {
     let r = &p.resources[i];
-    let sym = &p.settings.currency_symbol;
     let material = r.rtype == ResourceType::Material;
     let costonly = r.rtype == ResourceType::Cost;
     match c {
@@ -93,11 +92,11 @@ pub fn res_text(p: &Project, i: usize, c: ResCol) -> String {
         ResCol::MaxUnits if r.rtype == ResourceType::Work => fmt_units(r.max_units),
         ResCol::MaxUnits => String::new(),
         ResCol::StdRate if costonly => String::new(),
-        ResCol::StdRate => fmt_rate(r.std_rate, sym, material),
-        ResCol::OvtRate if r.rtype == ResourceType::Work => fmt_rate(r.ovt_rate, sym, false),
+        ResCol::StdRate => if material {p.settings.money(r.std_rate)}else{format!("{}/hr",p.settings.money(r.std_rate))},
+        ResCol::OvtRate if r.rtype == ResourceType::Work => format!("{}/hr",p.settings.money(r.ovt_rate)),
         ResCol::OvtRate => String::new(),
         ResCol::CostPerUse if costonly => String::new(),
-        ResCol::CostPerUse => fmt_money(r.cost_per_use, sym),
+        ResCol::CostPerUse => p.settings.money(r.cost_per_use),
         ResCol::Accrue => r.accrue.label().into(),
         ResCol::Calendar if r.rtype == ResourceType::Work => {
             if r.has_own_calendar() {
@@ -115,7 +114,7 @@ pub fn res_text(p: &Project, i: usize, c: ResCol) -> String {
             }
             ResourceType::Cost => String::new(),
         },
-        ResCol::Cost => fmt_money(p.calc.resources.get(i).map_or(0.0, |c| c.cost), sym),
+        ResCol::Cost => p.settings.money(p.calc.resources.get(i).map_or(0.0, |c| c.cost)),
     }
 }
 
@@ -128,7 +127,7 @@ pub fn res_edit_text(p: &Project, i: usize, c: ResCol) -> String {
                 ResCol::OvtRate => r.ovt_rate,
                 _ => r.cost_per_use,
             };
-            crate::duration::fmt_num(v)
+            v.to_string()
         }
         _ => res_text(p, i, c),
     }

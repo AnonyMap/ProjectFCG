@@ -887,7 +887,7 @@ fn details(app: &mut ProjectFcgApp, ui: &mut egui::Ui) {
         }
         if d.cost_impact > 0.0 {
             let emv = p.risk_emv(&d);
-            ui.label(format!("EMV {}", crate::resources::fmt_money(emv, &p.settings.currency_symbol))).on_hover_text("Expected monetary value: probability × cost impact (negative for threats)");
+            ui.label(format!("EMV {}", p.settings.money(emv))).on_hover_text("Expected monetary value: probability × cost impact (negative for threats)");
         }
     });
 
