@@ -23,6 +23,15 @@ use chrono::NaiveDateTime;
 
 pub type OpResult<T = ()> = Result<T, String>;
 
+impl Assignment {
+    // Overtime is a portion of current work. A later increase in work
+    // must not resurrect overtime removed when the task was shortened.
+    fn update_work(&mut self, minutes: i64) {
+        self.work = minutes;
+        self.overtime = self.overtime.clamp(0, minutes.max(0));
+    }
+}
+
 impl Resource {
     /// The resource's working time: the project calendar with this
     /// resource's own work week and exceptions (vacation, part time) on top.
@@ -157,13 +166,13 @@ impl Project {
             let a = &mut self.assignments[ai];
             match tt {
                 TaskType::FixedUnits | TaskType::FixedDuration => {
-                    a.work = (minutes as f64 * a.units).round() as i64;
+                    a.update_work((minutes as f64 * a.units).round() as i64);
                 }
                 TaskType::FixedWork => {
                     if minutes > 0 {
                         a.units = a.work as f64 / minutes as f64;
                     } else {
-                        a.work = 0;
+                        a.update_work(0);
                     }
                 }
             }
@@ -194,7 +203,7 @@ impl Project {
                 let nd = total as f64 / su;
                 for &i in &wa {
                     let a = &mut self.assignments[i];
-                    a.work = (nd * a.units).round() as i64;
+                    a.update_work((nd * a.units).round() as i64);
                 }
             }
             TaskType::FixedDuration => {
@@ -205,7 +214,7 @@ impl Project {
                 for &i in &wa {
                     let a = &mut self.assignments[i];
                     a.units *= k;
-                    a.work = (d as f64 * a.units).round() as i64;
+                    a.update_work((d as f64 * a.units).round() as i64);
                 }
             }
         }
@@ -232,7 +241,7 @@ impl Project {
         let keep_work = matches!(tt, TaskType::FixedUnits | TaskType::FixedWork) && a.work > 0 && units > 1e-9;
         a.units = units;
         if !keep_work {
-            a.work = (d as f64 * units).round() as i64;
+            a.update_work((d as f64 * units).round() as i64);
         }
         self.sync_task_duration(row);
         Ok(())
@@ -249,7 +258,7 @@ impl Project {
         let d = self.tasks[row].duration.minutes;
         let tt = self.tasks[row].task_type;
         let a = &mut self.assignments[ai];
-        a.work = work;
+        a.update_work(work);
         if tt == TaskType::FixedDuration && d > 0 {
             a.units = work as f64 / d as f64;
         }
@@ -329,7 +338,7 @@ impl Project {
                 let nd = total as f64 / su;
                 for &i in &wa {
                     let a = &mut self.assignments[i];
-                    a.work = (nd * a.units).round() as i64;
+                    a.update_work((nd * a.units).round() as i64);
                 }
             }
             TaskType::FixedDuration => {
@@ -339,7 +348,7 @@ impl Project {
                     for &i in &wa {
                         let a = &mut self.assignments[i];
                         a.units *= k;
-                        a.work = (d * a.units).round() as i64;
+                        a.update_work((d * a.units).round() as i64);
                     }
                 }
             }

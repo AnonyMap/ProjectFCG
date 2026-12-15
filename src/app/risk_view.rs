@@ -236,7 +236,10 @@ pub fn show(app: &mut ProjectFcgApp, ui: &mut egui::Ui, rect: Rect) {
     let table = Rect::from_min_max(pos2(left.left(), bar.bottom()), pos2(left.right(), left.bottom() - matrix_h));
     let matrix = Rect::from_min_max(pos2(left.left(), table.bottom()), left.max);
 
-    ui.scope_builder(egui::UiBuilder::new().max_rect(bar.shrink2(vec2(8.0, 4.0))), |ui| toolbar(app, ui));
+    ui.scope_builder(egui::UiBuilder::new().max_rect(bar.shrink2(vec2(8.0, 4.0))), |ui| {
+        egui::ScrollArea::horizontal().id_salt("risk_toolbar").auto_shrink([false, false])
+            .show(ui, |ui| toolbar(app, ui));
+    });
     ui.painter().hline(left.x_range(), bar.bottom(), Stroke::new(1.0, pal.grid));
     ui.scope_builder(egui::UiBuilder::new().max_rect(table.shrink2(vec2(6.0, 4.0))), |ui| risk_table(app, ui, &rows));
     ui.painter().hline(left.x_range(), matrix.top(), Stroke::new(1.0, pal.grid));
@@ -253,6 +256,9 @@ pub fn show(app: &mut ProjectFcgApp, ui: &mut egui::Ui, rect: Rect) {
 
 fn toolbar(app: &mut ProjectFcgApp, ui: &mut egui::Ui) {
     ui.horizontal_centered(|ui| {
+        if ui.button("Monte Carlo").on_hover_text("Forecast delivery using linked risks").clicked() {
+            app.execute(super::commands::Command::Analysis(super::analysis_ui::Tool::MonteCarlo), ui.ctx());
+        }
         ui.menu_button(RichText::new("+ New").strong(), |ui| {
             for (k, label) in [(RiskKind::Threat, "Risk"), (RiskKind::Opportunity, "Opportunity"), (RiskKind::Issue, "Issue (it has happened)")] {
                 if ui.button(label).clicked() {

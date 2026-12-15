@@ -76,3 +76,16 @@ fn work_contours_conserve_minutes_and_overtime_reprices_work() {
         assert_eq!(q.assignments, p.assignments);
     }
 }
+
+#[test]
+fn shortening_work_does_not_restore_old_overtime_on_extension() {
+    let mut p = build();
+    p.assignments[0].overtime = 600;
+    p.set_field_text(0, Field::Duration, "1d").unwrap();
+    assert_eq!(p.assignments[0].overtime, 480);
+    p.set_assignment_work(0, 60).unwrap();
+    p.set_assignment_work(0, 960).unwrap();
+    assert_eq!(p.assignments[0].overtime, 60);
+    schedule(&mut p);
+    assert_eq!(p.calc.total_cost, 850.);
+}

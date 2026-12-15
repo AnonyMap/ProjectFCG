@@ -3,6 +3,7 @@
 
 use super::commands::{Command, Filter, Timescale};
 use super::theme::*;
+use super::analysis_ui::Tool;
 use super::{ProjectFcgApp, RibbonTab};
 use egui::{pos2, vec2, Align2, FontId, Rect, RichText, Sense, Stroke, StrokeKind};
 
@@ -46,6 +47,7 @@ pub fn show(app: &mut ProjectFcgApp, ui: &mut egui::Ui) {
         (RibbonTab::Resource, "Resource"),
         (RibbonTab::Project, "Project"),
         (RibbonTab::View, "View"),
+        (RibbonTab::Reports, "Reports"),
         (RibbonTab::Format, "Format"),
         (RibbonTab::Board, "Board"),
         (RibbonTab::Help, "Help"),
@@ -68,7 +70,8 @@ pub fn show(app: &mut ProjectFcgApp, ui: &mut egui::Ui) {
         x += w + 2.0;
     }
     // document title on the right
-    let title = ui.painter().text(
+    let title_area = Rect::from_min_max(pos2((x + 4.0).min(strip.right()), strip.top()), strip.right_bottom());
+    let title = ui.painter().with_clip_rect(title_area).text(
         pos2(strip.right() - 10.0, strip.center().y),
         Align2::RIGHT_CENTER,
         format!("{}{} - ProjectFCG", if app.dirty { "*" } else { "" }, app.file_name()),
@@ -125,6 +128,7 @@ pub fn show(app: &mut ProjectFcgApp, ui: &mut egui::Ui) {
                 RibbonTab::Resource => resource_tab(app, ui),
                 RibbonTab::Project => project_tab(app, ui),
                 RibbonTab::View => view_tab(app, ui),
+                RibbonTab::Reports => reports_tab(app, ui),
                 RibbonTab::Format => format_tab(app, ui),
                 RibbonTab::Board => board_tab(app, ui),
                 RibbonTab::Help => help_tab(app, ui),
@@ -594,6 +598,9 @@ fn resource_tab(app: &mut ProjectFcgApp, ui: &mut egui::Ui) {
     let ctx = ui.ctx().clone();
     let has_task = app.active_index().is_some();
     group(ui, "View", |ui| {
+        if big(ui, "▥", "Capacity", Tool::Capacity.description(), true) {
+            app.execute(Command::Analysis(Tool::Capacity), &ctx);
+        }
         for (v, glyph, cap) in [
             (MainView::ResourceSheet, "👥", "Resource\nSheet"),
             (MainView::ResourceUsage, "📈", "Resource\nUsage"),
@@ -666,8 +673,51 @@ fn resource_tab(app: &mut ProjectFcgApp, ui: &mut egui::Ui) {
     });
 }
 
+fn reports_tab(app: &mut ProjectFcgApp, ui: &mut egui::Ui) {
+    let ctx = ui.ctx().clone();
+    group(ui, "Forecast", |ui| {
+        ui.vertical(|ui| {
+            if small(ui, "▥", "Monte Carlo", Tool::MonteCarlo.description(), true) {
+                app.execute(Command::Analysis(Tool::MonteCarlo), &ctx);
+            }
+            if small(ui, "💰", "Cash Flow", Tool::CashFlow.description(), true) {
+                app.execute(Command::Analysis(Tool::CashFlow), &ctx);
+            }
+            if small(ui, "♟", "Capacity", Tool::Capacity.description(), true) {
+                app.execute(Command::Analysis(Tool::Capacity), &ctx);
+            }
+        });
+    });
+    group(ui, "Review", |ui| {
+        ui.vertical(|ui| {
+            if small(ui, "!", "Schedule Health", Tool::Quality.description(), true) {
+                app.execute(Command::Analysis(Tool::Quality), &ctx);
+            }
+            if small(ui, "≡", "Executive Report", Tool::Executive.description(), true) {
+                app.execute(Command::Analysis(Tool::Executive), &ctx);
+            }
+            if small(ui, "▦", "Portfolio", Tool::Portfolio.description(), true) {
+                app.execute(Command::Analysis(Tool::Portfolio), &ctx);
+            }
+        });
+    });
+}
+
 fn project_tab(app: &mut ProjectFcgApp, ui: &mut egui::Ui) {
     let ctx = ui.ctx().clone();
+    group(ui, "Planning", |ui| {
+        ui.vertical(|ui| {
+            if small(ui, "▥", "Monte Carlo", Tool::MonteCarlo.description(), true) {
+                app.execute(Command::Analysis(Tool::MonteCarlo), &ctx);
+            }
+            if small(ui, "⇄", "Scenarios", Tool::Scenarios.description(), true) {
+                app.execute(Command::Analysis(Tool::Scenarios), &ctx);
+            }
+            if small(ui, "+", "Change Register", Tool::Changes.description(), true) {
+                app.execute(Command::Analysis(Tool::Changes), &ctx);
+            }
+        });
+    });
     group(ui, "Projects", |ui| {
         ui.vertical(|ui| {
             if small(ui, "⇄", "Compare", "Compare the current schedule with an earlier version by task UID", true) {

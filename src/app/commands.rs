@@ -127,6 +127,7 @@ impl Timescale {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Command {
+    Analysis(super::analysis_ui::Tool),
     // File
     New,
     NewFromSample,

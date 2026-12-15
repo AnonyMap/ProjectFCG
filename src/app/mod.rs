@@ -1,5 +1,6 @@
 //! The desktop application (egui/eframe).
 
+pub mod analysis_ui;
 pub mod bars;
 pub mod calendar_view;
 pub mod board;
@@ -121,6 +122,7 @@ pub enum RibbonTab {
     Resource,
     Project,
     View,
+    Reports,
     Format,
     Board,
     Help,
@@ -249,6 +251,8 @@ pub enum PendingAction {
 }
 
 pub struct ProjectFcgApp {
+    pub analysis: analysis_ui::Panel,
+    pub scenarios: crate::scenarios::Panel,
     pub project: Project,
     pub history: History,
     pub path: Option<PathBuf>,
@@ -423,6 +427,8 @@ impl ProjectFcgApp {
             prefs_path: None,
             safety: Default::default(),
             autosave: Default::default(),
+            analysis: Default::default(),
+            scenarios: Default::default(),
             leveling_job: None,
             network: Default::default(),
             calendar: Default::default(),
@@ -1424,6 +1430,7 @@ impl ProjectFcgApp {
             ShowAllSubtasks => self.project.show_outline_level(None),
             OutlineLevel(l) => self.project.show_outline_level(l),
 
+            Analysis(tool) => analysis_ui::open(self, tool),
             CompareProject => self.pick_open_for(filebrowser::Mode::CompareProject),
             InsertProject => self.pick_open_for(filebrowser::Mode::InsertProject),
             ResourcePool => self.pick_open_for(filebrowser::Mode::ResourcePool),
@@ -2271,13 +2278,13 @@ impl ProjectFcgApp {
             });
         }
         // Alt+Q: Search, from anywhere (as in Office)
-        if !self.dialogs.any_modal_open() && ctx.input_mut(|i| i.consume_key(egui::Modifiers::ALT, egui::Key::Q)) {
+        if self.analysis.tab.is_none() && !self.dialogs.any_modal_open() && ctx.input_mut(|i| i.consume_key(egui::Modifiers::ALT, egui::Key::Q)) {
             // the chord can also arrive as typed text ("q", or "œ" on a Mac)
             ctx.input_mut(|i| i.events.retain(|e| !matches!(e, egui::Event::Text(_))));
             self.focus_search(&ctx);
         }
         // Ctrl+E: search the plan (Outlook's search-mail key)
-        if !self.dialogs.any_modal_open() && ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::E)) {
+        if self.analysis.tab.is_none() && !self.dialogs.any_modal_open() && ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::E)) {
             ctx.input_mut(|i| i.events.retain(|e| !matches!(e, egui::Event::Text(_))));
             self.focus_item_search(&ctx, None);
         }
@@ -2334,6 +2341,7 @@ impl ProjectFcgApp {
         }
         egui::CentralPanel::no_frame().show(ui, |ui| self.main_view(ui));
 
+        analysis_ui::show(self, &ctx);
         dialogs::show_all(self, &ctx);
         format_dialogs::show_all(self, &ctx);
         resource_dialogs::show_all(self, &ctx);
@@ -2620,7 +2628,7 @@ impl ProjectFcgApp {
     }
 
     fn handle_keyboard(&mut self, ctx: &egui::Context) {
-        if self.dialogs.any_modal_open() || self.file_browser.is_some() {
+        if self.analysis.tab.is_some() || self.dialogs.any_modal_open() || self.file_browser.is_some() {
             return;
         }
         // While a cell editor has focus, it owns the keyboard except for
@@ -2993,7 +3001,7 @@ impl ProjectFcgApp {
             return;
         }
         // not in the middle of typing a value or answering a dialog
-        if self.edit.is_some() || self.sheet.edit.is_some() || self.dialogs.any_modal_open() || self.file_browser.is_some() {
+        if self.edit.is_some() || self.sheet.edit.is_some() || self.analysis.tab.is_some() || self.dialogs.any_modal_open() || self.file_browser.is_some() {
             ctx.request_repaint_after(std::time::Duration::from_millis(500));
             return;
         }
@@ -3043,7 +3051,7 @@ impl ProjectFcgApp {
     /// views. A value being typed is kept first (as Excel does); if it
     /// can't be (an invalid date, say), nothing else happens.
     fn global_keys(&mut self, ctx: &egui::Context) {
-        if self.dialogs.any_modal_open() || self.file_browser.is_some() {
+        if self.analysis.tab.is_some() || self.dialogs.any_modal_open() || self.file_browser.is_some() {
             return;
         }
         use egui::Key;

@@ -48,6 +48,7 @@ impl Delta {
 /// compile error, so undo can't silently miss a new field.
 pub fn same_task(a: &Task, b: &Task) -> bool {
     let Task {
+        estimate,
         pauses,
         baseline_pauses,
         uid,
@@ -87,7 +88,7 @@ pub fn same_task(a: &Task, b: &Task) -> bool {
         ev_method,
         calc: _,
     } = a;
-    *baseline_pauses == b.baseline_pauses && *pauses == b.pauses && *uid == b.uid
+    *estimate == b.estimate && *baseline_pauses == b.baseline_pauses && *pauses == b.pauses && *uid == b.uid
         && *name == b.name
         && *outline_level == b.outline_level
         && *mode == b.mode
@@ -148,6 +149,7 @@ fn same_rest(a: &Project, b: &Project) -> bool {
         custom_aliases,
         finish_date,
         risks,
+        planning,
         risk_settings,
         system,
         calc: _,
@@ -170,6 +172,7 @@ fn same_rest(a: &Project, b: &Project) -> bool {
         && *custom_aliases == b.custom_aliases
         && *finish_date == b.finish_date
         && *risks == b.risks
+        && *planning == b.planning
         && *risk_settings == b.risk_settings
         && *system == b.system
 }
@@ -197,6 +200,7 @@ fn rest_of(p: &Project) -> Box<Project> {
         custom_aliases: p.custom_aliases.clone(),
         finish_date: p.finish_date,
         risks: p.risks.clone(),
+        planning: p.planning.clone(),
         risk_settings: p.risk_settings.clone(),
         system: p.system.clone(),
         calc: Default::default(),

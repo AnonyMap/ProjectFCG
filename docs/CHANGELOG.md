@@ -2,6 +2,14 @@
 
 What each version added, newest first, with the bugs that reviews and fuzzing found along the way. The [README](../README.md) describes the app as it is now.
 
+## 0.17.0 — Monte Carlo simulation and planning reports
+
+- Forecast delivery with 100 to 10,000 trials, custom task ranges, linked risks, a finish-date histogram and P50, P80, P90 and P95 dates. Check the chance of meeting a target and see which tasks are most often critical.
+- Open Reports for schedule health, monthly cash flow and capacity, a portfolio overview and an executive report. Select a schedule finding to jump to its task.
+- Save, compare and restore named scenarios. Record proposed, approved and rejected changes under Project.
+- Explore eight custom estimates, linked delays and opportunities, an alternate test plan and a change request in the software release sample.
+- Keep overtime within remaining assignment work after edits, handle invalid estimates and risk likelihoods, and keep long file names clear of the ribbon tabs.
+
 ## 0.16.0 — Master schedules, MPP import and split tasks
 
 - Open MPP14 files locally on desktop and web. Review the conversion report and save a new ProjectFCG plan. MPP writing and older formats are unsupported.

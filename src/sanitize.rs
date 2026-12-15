@@ -128,6 +128,10 @@ impl Project {
         // ---- tasks ----
         for t in self.tasks.iter_mut() {
             f.int(&mut t.duration.minutes, 0, MAX_MINUTES);
+            if t.estimate.is_some_and(|e| !e.valid()) {
+                t.estimate = None;
+                f.n += 1;
+            }
             let mut last = 0;
             let mut total = t.duration.minutes;
             t.pauses.retain(|s| {

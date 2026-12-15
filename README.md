@@ -110,6 +110,23 @@ The Gantt chart and PDF show separate bars. A pause frees the assigned people fo
 - **Project → Update pool** reads resources from another plan. Matching names share one resource across the master. Inserting a project keeps the master's rates and calendars. Explicitly updating the pool replaces the matching definitions. Check for different people with the same name first. Undo reverses the import.
 - **Project → Compare** opens an earlier revision and shows additions, removals and changes to dates, durations, links, constraints, critical status, assignments, progress and costs. Use **Copy report** to paste the result into a document. Compare revisions descended from the same file because matching uses task UIDs.
 
+### Monte Carlo simulation
+
+Open [the software release sample](https://anonymap.github.io/ProjectFCG/?sample) and choose **Reports ▸ Monte Carlo ▸ Run simulation**. You can also start from **Project** or the Risk Register. The sample has eight task estimates, a possible migration delay, an opportunity to reuse the design system and a chance of an app store delay.
+
+- **Finish by** shows the percentage of trials that deliver by the end of your chosen day. **P80** is the earliest date by which at least 80% finish. Hover over the histogram for counts and cumulative percentages.
+- Start with 1,000 trials and seed 42. Rerun with **Include linked risks** off to compare the same duration draws. The sample gives a P80 of January 21, 2027 with risks and January 12 without them.
+- Under **Task estimates**, set a low and high percentage of remaining duration. The planned value is the most likely point in a triangular distribution. The defaults are 90% and 125%. Set both to 100% for a fixed estimate. Custom ranges are saved in the plan and support Undo. Running trials leaves the plan unchanged.
+- Each eligible task varies independently. Each open risk with a positive schedule impact is sampled once per trial using its probability or likelihood. The full delay applies to each linked eligible task. Opportunities shorten work and issues are certain. Closed and realized events are excluded. Keep these impacts out of the duration ranges to avoid counting them twice.
+- The forecast uses start-scheduled projects, existing calendars, dependencies and leveling delays. It does not rerun resource leveling. The event comparison shows an association in the simulated trials. A rare event can have too few observations to give a reliable difference.
+
+### Reports and change control
+
+- **Reports ▸ Schedule Health** lists issues like missed deadlines, negative slack and missing actual dates. Choose a finding to go to the task.
+- **Cash Flow** and **Capacity** show monthly costs and resource demand for up to ten years. Capacity is also on the Resource tab. **Portfolio** compares top-level phases or inserted projects. **Executive Report** summarizes status and priority actions. Copy a report into a status update without creating a file.
+- **Project ▸ Scenarios** stores named copies in your ProjectFCG file. Compare the sample’s *Quality-first release* against the current schedule. Restoring a scenario is undoable and preserves the change register and other scenarios.
+- **Project ▸ Change Register** tracks requests, owners, dates, scope and budget or schedule impacts. Try the sample request for a second performance test environment. Approving a request records the decision. Apply the scheduling changes separately.
+
 ### Search
 
 The title bar has **Tell me** for commands. **Search the plan** (Ctrl+E) opens beside it when you press Ctrl+E, and can stay in the title bar if you turn that on in Options. **Ctrl+F** is Find, as in Project.

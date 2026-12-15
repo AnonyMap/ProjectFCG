@@ -4,6 +4,9 @@
 //! `app` module is the egui desktop front end.
 
 pub mod analysis;
+pub mod reports;
+pub mod scenarios;
+pub mod simulation;
 pub mod app;
 pub mod board;
 pub mod calendar;

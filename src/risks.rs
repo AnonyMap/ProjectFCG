@@ -534,7 +534,7 @@ impl Project {
         }
         match (self.risk_standard(r), r.rating.likelihood) {
             (_, 0) => 0.0,
-            (RiskStandard::Pmi, l) => PMI_PROBABILITY[l as usize - 1],
+            (RiskStandard::Pmi, l) => PMI_PROBABILITY[l.min(5) as usize - 1],
             (_, l) => [0.10, 0.30, 0.50, 0.70, 0.90][l.min(5) as usize - 1],
         }
     }

@@ -132,7 +132,13 @@ pub fn software_release() -> Project {
     p.tasks[16].fixed_cost = 500.0;
     sample_risks(&mut p);
     sample_system(&mut p);
+    // Routine estimate uncertainty, excluding discrete events in the register.
+    for (row, low, high) in [(5, 80, 130), (6, 85, 125), (7, 75, 150), (10, 90, 160),
+                             (11, 80, 175), (12, 90, 140), (15, 75, 125), (16, 75, 200)] {
+        p.tasks[row].estimate = Some(crate::simulation::Estimate { low, high });
+    }
     schedule(&mut p);
+    crate::scenarios::seed(&mut p);
     p
 }
 
@@ -272,6 +278,8 @@ fn sample_risks(p: &mut Project) {
             links: vec![task(p, "Production deployment")],
             owner: "Ops Team".into(),
             identified: d(11, 9),
+            probability_pct: Some(20.0),
+            schedule_days: 3.0,
             rating: rate(2, &[(Schedule, 4)]),
             target: rate(1, &[(Schedule, 4)]),
             response: "Avoid".into(),

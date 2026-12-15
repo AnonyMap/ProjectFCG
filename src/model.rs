@@ -232,6 +232,8 @@ pub struct Baseline {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Task {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub estimate: Option<crate::simulation::Estimate>,
     #[serde(default)]
     pub pauses: Vec<crate::work::Pause>,
     #[serde(default,skip_serializing_if="std::collections::BTreeMap::is_empty")]
@@ -596,6 +598,7 @@ impl Task {
         let mut d = Duration::days(1.0, settings);
         d.estimated = true;
         Task {
+            estimate: Default::default(),
             pauses: vec![],
             baseline_pauses: Default::default(),
             uid,
@@ -719,6 +722,8 @@ impl Default for Settings {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Project {
+    #[serde(default, skip_serializing_if = "crate::scenarios::Planning::is_empty")]
+    pub planning: crate::scenarios::Planning,
     pub title: String,
     pub manager: String,
     pub start: NaiveDateTime,
@@ -833,6 +838,7 @@ impl Project {
             custom_aliases: Default::default(),
             finish_date: None,
             risks: vec![],
+            planning: Default::default(),
             risk_settings: Default::default(),
             system: Default::default(),
             calc: ProjectCalc::default(),
