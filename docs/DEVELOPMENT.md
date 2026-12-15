@@ -5,7 +5,8 @@ Building, testing and releasing ProjectFCG, and where the code lives. See also [
 ## Building from source
 
 ```sh
-cargo test                          # 461 tests: engine, analysis, resources, board, dependencies, tracking, epics/Jira, MS Project XML, recurring and inactive tasks, filters and groups, releases, printing, task calendars, custom fields, risk register, invariants, UI (headless)
+node --test web/pfcg.test.cjs       # file handling with mock browser APIs
+PROJECTFCG_NO_PORTAL=1 cargo test --locked  # engine, analysis, resources, board, dependencies, tracking, epics/Jira, MS Project XML, recurring and inactive tasks, filters and groups, releases, printing, task calendars, custom fields, risk register, invariants, UI (headless)
 cargo test --release --test perf -- --ignored --nocapture   # timings on 500–5,000-task projects
 cargo run --release -- --sample
 ./packaging/build-appimage.sh       # → dist/ProjectFCG-x86_64.AppImage

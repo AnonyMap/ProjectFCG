@@ -106,9 +106,14 @@ impl Project {
             Some(Baseline { summary_fixed_cost: t.calc.is_summary.then_some(t.fixed_cost),
                 start: s, finish: f, duration, work: t.calc.work, cost: t.calc.cost, cost_at_start: t.calc.cost_at_start, cost_at_end: t.calc.cost_at_end })
         };
+        let save_pattern = |t: &mut crate::model::Task| {
+            if t.pauses.is_empty() || t.calc.is_summary { t.baseline_pauses.remove(&n); }
+            else { t.baseline_pauses.insert(n,t.pauses.clone()); }
+        };
         match rows {
             None => {
                 for t in self.tasks.iter_mut() {
+                    save_pattern(t);
                     *t.baseline_slot_mut(n) = take(t);
                 }
             }
@@ -118,6 +123,7 @@ impl Project {
                     if r < self.tasks.len() {
                         let end = self.subtree_end(r);
                         for i in r..end {
+                            save_pattern(&mut self.tasks[i]);
                             let b = take(&self.tasks[i]);
                             *self.tasks[i].baseline_slot_mut(n) = b;
                         }
@@ -194,12 +200,13 @@ impl Project {
         }
         match rows {
             None => {
-                self.tasks.iter_mut().for_each(|t| *t.baseline_slot_mut(n) = None);
+                for t in &mut self.tasks { t.baseline_pauses.remove(&n); *t.baseline_slot_mut(n) = None; }
                 self.baseline_saved[n] = None;
             }
             Some(rows) => {
                 for &r in rows {
                     if r < self.tasks.len() {
+                        self.tasks[r].baseline_pauses.remove(&n);
                         *self.tasks[r].baseline_slot_mut(n) = None;
                     }
                 }

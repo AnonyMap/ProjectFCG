@@ -232,6 +232,10 @@ pub struct Baseline {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Task {
+    #[serde(default)]
+    pub pauses: Vec<crate::work::Pause>,
+    #[serde(default,skip_serializing_if="std::collections::BTreeMap::is_empty")]
+    pub baseline_pauses: std::collections::BTreeMap<usize,Vec<crate::work::Pause>>,
     pub uid: u32,
     pub name: String,
     pub outline_level: u32,
@@ -532,6 +536,10 @@ impl Default for Resource {
 /// A resource working on a task.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Assignment {
+    #[serde(default)]
+    pub overtime: i64,
+    #[serde(default)]
+    pub contour: crate::work::Contour,
     pub task: u32,
     pub resource: u32,
     /// Work resources: 1.0 = 100%. Material resources: quantity.
@@ -588,6 +596,8 @@ impl Task {
         let mut d = Duration::days(1.0, settings);
         d.estimated = true;
         Task {
+            pauses: vec![],
+            baseline_pauses: Default::default(),
             uid,
             name: name.into(),
             outline_level: 1,

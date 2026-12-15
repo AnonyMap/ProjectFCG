@@ -38,6 +38,8 @@ pub struct PredRow {
 
 #[derive(Clone, Debug)]
 pub struct TaskInfo {
+    pub pauses: String,
+    pub profiles: std::collections::HashMap<u32,(i64,crate::work::Contour)>,
     pub uid: u32,
     pub tab: InfoTab,
     pub summary: bool,
@@ -253,6 +255,8 @@ impl Dialogs {
         let start = t.calc.start.map(fmt_datetime).unwrap_or_default();
         let finish = t.calc.finish.map(fmt_datetime).unwrap_or_default();
         self.task_info = Some(TaskInfo {
+            pauses: t.pauses.iter().map(|s|format!("{}m + {}m",s.after,s.gap)).collect::<Vec<_>>().join(", "),
+            profiles: p.assignments.iter().filter(|a|a.task==t.uid).map(|a|(a.resource,(a.overtime,a.contour))).collect(),
             uid: t.uid,
             tab,
             summary: t.calc.is_summary,
@@ -630,6 +634,12 @@ fn task_info(app: &mut ProjectFcgApp, ctx: &egui::Context) {
                     ui.label("");
                     ui.checkbox(&mut st.on_timeline, "Display on Timeline");
                     ui.end_row();
+                    if !st.summary {
+                        ui.label("Split task");
+                        ui.add(egui::TextEdit::singleline(&mut st.pauses).desired_width(285.).hint_text("After work + pause, e.g. 2d + 1d"))
+                            .on_hover_text("Separate multiple pauses with commas. Offsets count productive work from the start. Clear to rejoin.");
+                        ui.end_row();
+                    }
                     ui.label("Priority:");
                     ui.add(egui::DragValue::new(&mut st.priority).range(0..=1000).speed(5.0))
                         .on_hover_text("0–1000; higher is levelled first; 1000 = never level");
@@ -802,10 +812,12 @@ fn task_info(app: &mut ProjectFcgApp, ctx: &egui::Context) {
                     ui.label("Resources are assigned to subtasks, not summary tasks.");
                 } else {
                     let mut remove = None;
-                    egui::Grid::new("ti_res").num_columns(4).striped(true).spacing([10.0, 4.0]).show(ui, |ui| {
+                    egui::Grid::new("ti_res").num_columns(6).striped(true).spacing([10.0, 4.0]).show(ui, |ui| {
                         ui.strong("Resource Name");
                         ui.strong("Units");
                         ui.strong("Type");
+                        ui.strong("Overtime").on_hover_text("Part of total work paid at the overtime rate. The task duration stays the same.");
+                        ui.strong("Work contour");
                         ui.label("");
                         ui.end_row();
                         for (k, a) in st.assigns.iter_mut().enumerate() {
@@ -813,6 +825,13 @@ fn task_info(app: &mut ProjectFcgApp, ctx: &egui::Context) {
                             ui.label(r.map(|r| r.name.clone()).unwrap_or_default());
                             ui.add(egui::TextEdit::singleline(&mut a.units).desired_width(80.0));
                             ui.label(r.map(|r| r.rtype.label()).unwrap_or(""));
+                            if r.is_some_and(|r|r.rtype==crate::model::ResourceType::Work) {
+                                let (ot,curve)=st.profiles.entry(a.res_uid).or_default();
+                                ui.add(egui::DragValue::new(ot).range(0..=crate::calendar::MAX_WORK).suffix(" min").speed(5.));
+                                egui::ComboBox::from_id_salt(("curve",a.res_uid)).selected_text(curve.label()).show_ui(ui,|ui|{
+                                    for c in crate::work::Contour::ALL {ui.selectable_value(curve,c,c.label());}
+                                });
+                            } else {ui.label("—");ui.label("—");}
                             if ui.small_button("✖").on_hover_text("Remove assignment").clicked() {
                                 remove = Some(k);
                             }
@@ -918,6 +937,15 @@ fn task_info(app: &mut ProjectFcgApp, ctx: &egui::Context) {
             if st.duration.trim() != st.duration0.trim() {
                 let d = p.parse_duration(&st.duration)?;
                 p.set_duration(row, d)?;
+            }
+            p.set_pauses(row,&st.pauses)?;
+            for ai in p.work_assignments(row) {
+                let a=&mut p.assignments[ai];
+                if let Some(&(ot,contour))=st.profiles.get(&a.resource) {
+                    if ot>a.work {return Err("Overtime cannot exceed total assigned work.".into());}
+                    a.overtime=ot;
+                    a.contour=contour;
+                }
             }
             if p.work_assignments(row).is_empty() {
                 p.tasks[row].duration.estimated = st.estimated;
@@ -1862,10 +1890,13 @@ fn message(app: &mut ProjectFcgApp, ctx: &egui::Context) {
                 ui.painter().text(at, egui::Align2::CENTER_CENTER, "i", egui::FontId::proportional(11.0), pal().on_band);
             }
             ui.add_space(24.0);
-            ui.label(&text);
+            egui::ScrollArea::vertical().max_height(360.0).show(ui, |ui| {
+                ui.label(&text);
+            });
         });
         ui.separator();
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if ui.button("Copy report").clicked() { ctx.copy_text(text.clone()); }
             let b = ui.button(RichText::new("    OK    ").strong());
             if b.clicked() {
                 close = true;

@@ -35,7 +35,7 @@ Download the latest file for your system from the [Releases page](https://github
 **In a browser, with nothing to install**
 
 - **Online:** open [anonymap.github.io/ProjectFCG](https://anonymap.github.io/ProjectFCG/) in Chrome or Edge (add `?sample` for the sample plan). There's no account and no sign-in, and it's always the latest version from `main`. Your plans are opened from and saved to your own disk, and never uploaded: GitHub only serves the app. It needs a connection to start.
-- **Offline:** download `ProjectFCG-…-web.html` and double-click it. It opens in Chrome or Edge straight from disk, with no web server and no internet connection. It's the whole app in one 5 MB file, so it works where installing software isn't allowed.
+- **Offline:** download `ProjectFCG-…-web.html` and double-click it. It opens in Chrome or Edge straight from disk, with no web server and no internet connection. It's the whole app in one HTML file, so it works where installing software isn't allowed.
 - **Saving works as on the desktop in Chrome and Edge.** Ctrl+S writes back to the file you opened (the browser asks once per file for permission to save to it), and **AutoSave** then keeps the file saved in the background a few seconds after each change. Unsaved work is also kept in the browser and offered back if the tab closes, and closing the tab with unsaved changes asks first.
 - **Firefox and Safari can't write into files.** They don't have the File System Access API, so a web page can only hand them a download. There, each Save downloads a new copy and AutoSave can't keep a file up to date. Use Chrome or Edge, or the desktop app. In Brave, turn on `brave://flags/#file-system-access-api`.
 - **What's different:**
@@ -56,6 +56,7 @@ You need Rust. Building, testing and packaging are covered in [docs/DEVELOPMENT.
 | Option | What it does |
 |---|---|
 | `ProjectFCG plan.pfcg` | Open a plan |
+| `ProjectFCG plan.mpp` | Import a Microsoft Project MPP14 file as a new plan |
 | `ProjectFCG plan.xml` | Import a Microsoft Project XML file |
 | `--sample` | Open a sample software-release schedule |
 | `--sample-agile` | Open a sample with sprints, tickets and a backlog |
@@ -96,6 +97,18 @@ Its two additions to Project are:
 - **Working-time calendars:** for the project, for each resource and for individual tasks (24 Hours, Night Shift or your own), with holidays and exceptions.
 - **Analysis:** critical path (one or several), total and free slack, negative slack when a date can't be met.
 - **Explanations:** the **Task Inspector** says why a task starts when it does. *Task Path* highlights what drives the selected task.
+
+### Splitting a task
+
+Double-click a task and use **General → Split task**. For a four-day task, enter `1d + 2d` to pause for two working days after the first day of work. Enter `1d + 2d, 3d + 4h` to pause again after three days of productive work. Clear the field to join the segments. Moving the task moves the pauses with it.
+
+The Gantt chart and PDF show separate bars. A pause frees the assigned people for other work, moves dependent dates and leaves the task's productive duration unchanged. Use working-time durations for split tasks. XML carries the first stop and resume dates. ProjectFCG also preserves the full pattern in XML comments, which other applications may discard.
+
+### Master schedules and comparisons
+
+- **Project → Insert project** embeds the selected schedule under a top-level summary. Repeat for each project, then use the Predecessors column or Link Tasks between their rows. Dates, cost totals and leveling are calculated together. The master owns the copies. There is no live link to the original files. Board tickets, risks and diagrams stay in their source plans.
+- **Project → Update pool** reads resources from another plan. Matching names share one resource across the master. Inserting a project keeps the master's rates and calendars. Explicitly updating the pool replaces the matching definitions. Check for different people with the same name first. Undo reverses the import.
+- **Project → Compare** opens an earlier revision and shows additions, removals and changes to dates, durations, links, constraints, critical status, assignments, progress and costs. Use **Copy report** to paste the result into a document. Compare revisions descended from the same file because matching uses task UIDs.
 
 ### Search
 
@@ -149,6 +162,10 @@ The Board tab is a workspace: it opens the board, and going back to the Task, Re
 - **Work = Duration × Units,** with Project's three task types (Fixed Units, Fixed Duration, Fixed Work) and effort-driven scheduling.
 - **Overallocation and leveling:** overallocations show in red. **Leveling** delays tasks until nobody is overbooked; big plans level in the background, with Cancel.
 - **Costs** from rates, quantities and fixed costs, rolled up to the project total.
+
+In **Task Information → Resources**, select a work contour to spread an assignment's hours across its productive time. Flat, back loaded, front loaded, double peak, early peak, late peak, bell and turtle are available. The non-flat shapes use eight weighted periods. Check Resource Usage for peaks that exceed capacity.
+
+Set the overtime rate in Resource Information → Costs. Enter overtime minutes on the assignment in Task Information → Resources. For 480 minutes of work with 60 marked overtime, the cost uses seven regular hours and one overtime hour. This reclassifies time within the scheduled work and leaves dates unchanged.
 
 ### Tracking
 
@@ -206,9 +223,11 @@ Cost and schedule say whether the work is on time and on budget, not whether the
 ### Files and sharing
 
 - **Native files:** `.pfcg`, which is readable JSON.
+- **Microsoft Project MPP14** opens directly with File → Open on desktop and web. Review the import report and recalculated dates before saving to a new `.pfcg` file. No Java installation or upload is required. Use XML for older or unsupported files.
 - **Microsoft Project XML** in and out. Project, ProjectLibre and other MPXJ-based tools open it.
-- **Print or PDF:** the view as it is, on as many pages as it needs.
+- **Print or PDF:** the view as it is, on as many pages as it needs. Unicode fallback glyphs are embedded and searchable. Complex script shaping, right-to-left layout and emoji coverage are limited.
 - **Copy Picture** of the view, and **CSV** export of the tasks or the risk register.
+- **Desktop version history** keeps the ten previous distinct saves beside the plan, including AutoSave changes. For `Apollo.pfcg`, open `Apollo.pfcg.versions` and use File → Open on a timestamped revision, then Save As to restore it. These copies remain on disk after closing or deleting the original. They share the original folder's location, including network or synced folders. The browser uses AutoRecover only.
 - **AutoSave** (File tab) saves a plan that has a file a few seconds after each change. It's on by default in the browser and off on the desktop.
 - **Reliability:** AutoRecover, saves that can't leave a half-written file, and recovery from internal errors without closing the window. Ctrl+S, Ctrl+O, Ctrl+P and F12 work even while you're typing in a cell, and keep what you typed.
 
@@ -292,12 +311,12 @@ Undo (Ctrl+Z) covers every edit. **F1** lists all keyboard shortcuts, which are 
 
 - Rust, with the [egui](https://github.com/emilk/egui) toolkit over OpenGL. It's one native binary with no runtime to install.
 - About 40,000 lines of application code and 11,500 lines of tests.
-- Its only libraries are for dates, JSON, XML, PNG, the window and file dialogs.
+- Libraries include date handling, JSON, XML, MPP parsing, fonts, PNG, the window and file dialogs.
 - **It makes no network connections.** The only other programs it ever starts are your desktop's theme setting reader (to follow light/dark mode) and your PDF viewer (to print).
 
 **Structure.** The scheduling engine (`src/*.rs`) is a library with no user interface: calendars, the critical-path scheduler, resources and leveling, tracking, the board, risks, and file formats. The desktop app (`src/app/`) sits on top of it. That separation is what lets the tests drive the engine directly and the real interface without a window.
 
-**How correctness is checked.** 461 automated tests run on every release:
+**How correctness is checked.** The release workflow runs the automated test suite.
 
 - **Hand-derived expectations:** scheduling tests whose dates were worked out by hand from Project's rules.
 - **Reference implementations:** the fast calendar arithmetic and the fast leveler are compared with slow, obviously-correct versions on thousands of random cases.
@@ -311,10 +330,8 @@ Undo (Ctrl+Z) covers every edit. **F1** lists all keyboard shortcuts, which are 
 
 Known gaps:
 
-- no `.mpp` files (use XML);
-- no split tasks, work contours or overtime;
+- MPP14 import is read-only. Baselines, custom fields, complex calendars, fixed costs and timephased edits may be missing. Export XML to exchange plans with Project.
 - leveled dates can differ from Project's on the same plan;
-- PDFs print only Western European characters;
 - the Windows and macOS builds are unsigned.
 
 **More detail:**
@@ -331,10 +348,10 @@ ProjectFCG's code, tests and documentation were written by an AI model (Anthropi
 
 What that means for you:
 
-- **Everything is open.** All the source is in this repository under the MIT license. You can read it, build it yourself instead of trusting a download, and use or change it however you like.
+- **Everything is open.** The application source is MIT licensed. See the [third-party notices and reader source](docs/licenses/README.md) for dependency terms. You can read it, build it yourself instead of trusting a download, and use or change it however you like.
 - **The checks were automated, and largely AI-run too.** The test suite, the fuzzing and the code reviews described above catch a great deal, and every finding is pinned by a test you can run. But the reviews were also done by AI, so they are not a substitute for an independent human audit. If you rely on ProjectFCG for something that matters, verify its numbers against your own expectations, as you would with any new tool, and report anything that's off.
 - **Your data stays yours.** Plans are plain JSON files on your disk, and the app makes no network connections. Both claims are easy to check in the source.
 
 ## License
 
-MIT. See [LICENSE](LICENSE).
+MIT. See [LICENSE](LICENSE) and [third-party notices](docs/licenses/README.md).

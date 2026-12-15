@@ -108,7 +108,7 @@ impl Project {
         if f < start {
             return Err("The actual finish can't be before the actual start.".into());
         }
-        let mins = self.duration_calendar(row).work_between(start, f);
+        let mins = crate::work::productive(self.duration_calendar(row).work_between(start, f), &self.tasks[row].pauses);
         if !self.tasks[row].duration.elapsed && mins != self.tasks[row].duration.minutes {
             let mut d = self.tasks[row].duration;
             d.minutes = mins.max(0);
@@ -184,11 +184,11 @@ impl Project {
             return 0.0;
         }
         let cal = self.scheduled_duration_calendar(row);
-        let total = cal.work_between(s, f);
+        let total = crate::work::productive(cal.work_between(s,f), &t.pauses);
         if total <= 0 {
             return 100.0;
         }
-        (cal.work_between(s, at) as f64 / total as f64 * 100.0).clamp(0.0, 100.0)
+        (crate::work::productive(cal.work_between(s, at), &t.pauses) as f64 / total as f64 * 100.0).clamp(0.0, 100.0)
     }
 
     /// Project ▸ Update Project. Returns the rows that changed. Progress is
@@ -342,9 +342,9 @@ pub fn progress_point(p: &Project, row: usize, at: NaiveDateTime) -> Option<Naiv
     }
     // the point reached by the work done
     let cal = p.scheduled_duration_calendar(row);
-    let total = cal.work_between(s, f);
+    let total = crate::work::productive(cal.work_between(s, f), &t.pauses);
     let done = (total as f64 * pct / 100.0).round() as i64;
-    Some(if done <= 0 { s } else { cal.add_work(cal.next_working_start(s), done) })
+    Some(if done <= 0 { s } else { cal.add_work(cal.next_working_start(s), t.span_minutes(done)) })
 }
 
 /// Working days in a date range (for the Update Tasks dialog's hints).

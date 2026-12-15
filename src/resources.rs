@@ -285,6 +285,7 @@ impl Project {
                 let d = self.tasks[row].duration.minutes;
                 let total_work = self.task_work(row);
                 self.assignments.push(Assignment {
+                overtime: 0, contour: Default::default(),
                     task: tuid,
                     resource: res_uid,
                     units,
@@ -297,6 +298,7 @@ impl Project {
                 self.sync_task_duration(row);
             }
             ResourceType::Material => self.assignments.push(Assignment {
+                overtime: 0, contour: Default::default(),
                 task: tuid,
                 resource: res_uid,
                 units,
@@ -304,6 +306,7 @@ impl Project {
                 cost: 0.0,
             }),
             ResourceType::Cost => self.assignments.push(Assignment {
+                overtime: 0, contour: Default::default(),
                 task: tuid,
                 resource: res_uid,
                 units: 0.0,
@@ -506,6 +509,16 @@ impl Project {
         }
         let Some(ri) = self.resource_index(asg.resource) else { return 0.0 };
         let cal = self.assignment_calendar(ai, ri);
+        let Some(ti) = self.index_of_uid(asg.task) else {return 0.0};
+        if !self.tasks[ti].pauses.is_empty() || asg.contour != crate::work::Contour::Flat {
+            let mut total = 0.;
+            let mut part = 0.;
+            for (x,y,u) in self.bookings(ai,ti,cal,s,f) {
+                total += u * cal.work_between(x,y) as f64;
+                if x < hi && lo < y { part += u * cal.work_between(x.max(lo),y.min(hi)) as f64; }
+            }
+            return if total>0. { asg.work as f64 * part / total } else {0.};
+        }
         let full = cal.work_between(s, f);
         if full <= 0 {
             return 0.0;
@@ -526,7 +539,7 @@ pub(crate) fn assignment_dates(p: &Project, cal: &Calendar, ai: usize, ti: usize
     let (Some(s), Some(f)) = (t.calc.start, t.calc.finish) else { return None };
     let r = &p.resources[ri];
     Some(if r.rtype == ResourceType::Work && a.units > 1e-9 && !t.duration.elapsed {
-        let span = p.assignment_span(ai);
+        let span = t.span_minutes(p.assignment_span(ai));
         if span == 0 {
             (s, s)
         } else {
@@ -575,7 +588,10 @@ pub fn compute_resources(p: &mut Project) {
         let Some((as_, af)) = assignment_dates(p, &cals[asg_ci[ai]], ai, ti, ri) else { continue };
         let r = &p.resources[ri];
         let cost = match r.rtype {
-            ResourceType::Work => a.work as f64 / 60.0 * r.std_rate + r.cost_per_use,
+            ResourceType::Work => {
+                let ot = a.overtime.clamp(0,a.work.max(0));
+                ((a.work-ot) as f64 * r.std_rate + ot as f64 * r.ovt_rate) / 60.0 + r.cost_per_use
+            },
             ResourceType::Material => a.units * r.std_rate + r.cost_per_use,
             ResourceType::Cost => a.cost,
         };
@@ -597,8 +613,11 @@ pub fn compute_resources(p: &mut Project) {
         for &i in &mine {
             if let (Some(s), Some(f)) = (acalc[i].start, acalc[i].finish) {
                 if f > s && p.assignments[i].units > 1e-9 {
-                    ev.push((s, p.assignments[i].units));
-                    ev.push((f, -p.assignments[i].units));
+                    let ti = idx[&p.assignments[i].task];
+                    for (start,end,units) in p.bookings(i,ti,&cals[asg_ci[i]],s,f) {
+                        ev.push((start,units));
+                        ev.push((end,-units));
+                    }
                 }
             }
         }
@@ -625,7 +644,9 @@ pub fn compute_resources(p: &mut Project) {
         rcalc[ri].overallocated = !over.is_empty();
         for &i in &mine {
             if let (Some(s), Some(f)) = (acalc[i].start, acalc[i].finish) {
-                acalc[i].overallocated = over.iter().any(|(a, b)| *a < f && s < *b);
+                let ti = idx[&p.assignments[i].task];
+                acalc[i].overallocated = !over.is_empty() && p.bookings(i,ti,&cals[asg_ci[i]],s,f).iter()
+                    .any(|(x,y,_)|over.iter().any(|(a,b)|*a < *y && *x < *b));
             }
         }
         rcalc[ri].over_intervals = over;

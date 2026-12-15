@@ -57,6 +57,7 @@ pub fn store_set(k: &str, v: &str) -> bool {
 pub enum OpenKind {
     Project,
     JiraCsv,
+    Portfolio(super::filebrowser::Mode),
 }
 
 enum Done {
@@ -150,7 +151,7 @@ impl ProjectFcgApp {
             return;
         }
         self.web.busy = true;
-        let p = pfcg_open(if kind == OpenKind::Project { "project" } else { "csv" });
+        let p = pfcg_open(if kind == OpenKind::JiraCsv { "csv" } else { "project" });
         wasm_bindgen_futures::spawn_local(async move {
             let d = match JsFuture::from(p).await {
                 Ok(v) if v.is_null() || v.is_undefined() => Done::Cancelled,
@@ -324,6 +325,7 @@ impl ProjectFcgApp {
     }
 
     fn web_open_bytes(&mut self, name: String, bytes: Vec<u8>, handle: JsValue) {
+        if name.to_lowercase().ends_with(".mpp") { return self.open_mpp(&bytes); }
         let text = match String::from_utf8(bytes) {
             Ok(t) => t,
             Err(_) => return self.error(format!("{name} isn't a ProjectFCG or Project XML file.")),
@@ -362,6 +364,10 @@ impl ProjectFcgApp {
                 Done::Opened(OpenKind::Project, name, bytes, handle) => {
                     self.web.busy = false;
                     self.web_open_bytes(name, bytes, handle);
+                }
+                Done::Opened(OpenKind::Portfolio(mode), name, bytes, _) => {
+                    self.web.busy = false;
+                    self.portfolio_file(mode, &name, &bytes);
                 }
                 Done::Opened(OpenKind::JiraCsv, name, bytes, _) => {
                     self.web.busy = false;

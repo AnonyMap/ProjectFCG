@@ -157,6 +157,9 @@ pub fn catalog() -> Vec<Action> {
         a("set_baseline", "📌", "Set Baseline", "Project ▸ Baseline ▸ Set Baseline", "", "snapshot save plan original compare freeze", Cmd(Command::SetBaseline)),
         a("clear_baseline", "🗑", "Clear Baseline", "Project ▸ Baseline ▸ Clear Baseline", "", "remove delete baseline reset", Cmd(Command::ClearBaseline)),
         // ---- Project
+        a("compare_project", "⇄", "Compare projects", "Project ▸ Projects ▸ Compare", "", "changes report revisions", Cmd(Command::CompareProject)),
+        a("insert_project", "+", "Insert project", "Project ▸ Projects ▸ Insert project", "", "subproject master consolidate merge", Cmd(Command::InsertProject)),
+        a("resource_pool", "♟", "Update resource pool", "Project ▸ Projects ▸ Update pool", "", "shared resources rates import", Cmd(Command::ResourcePool)),
         a("project_info", "ℹ", "Project Information", "Project ▸ Properties ▸ Project Information", "", "start date finish date schedule from status date calendar title properties", Cmd(Command::ProjectInfo)),
         a("working_time", "📅", "Change Working Time", "Project ▸ Properties ▸ Change Working Time", "", "calendar holiday holidays vacation day off nonworking exceptions hours shift weekend work week", Cmd(Command::WorkingTime)),
         a("custom_fields", "🏷", "Custom Fields", "Project ▸ Properties ▸ Custom Fields", "", "text number flag date cost user defined columns rename field", Cmd(Command::CustomFieldsDlg)),

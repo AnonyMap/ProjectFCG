@@ -423,6 +423,19 @@ pub fn to_xml(p: &Project) -> String {
         w.el("Duration", iso_duration(dur));
         w.el("DurationFormat", fmt.to_string());
         w.el("Work", iso_duration(c.work));
+        if !t.pauses.is_empty() && !c.is_summary {
+            let parts = p.bar_segments(i);
+            if parts.len()>1 {
+                w.el("Stop",dt(parts[0].1));
+                w.el("Resume",dt(parts[1].0));
+                w.el("ResumeValid","1");
+                // Preserve further splits on a ProjectFCG XML round trip without
+                // adding non-schema elements to Microsoft Project documents.
+                for gap in &t.pauses {
+                    w.out.push_str(&format!("<!--ProjectFCG-pause {} {}-->\n",gap.after,gap.gap));
+                }
+            }
+        }
         w.el("EffortDriven", b(t.effort_driven));
         let recurring = t.recurrence.is_some() || p.parent_of(i).is_some_and(|a| p.tasks[a].recurrence.is_some());
         if recurring {
@@ -602,10 +615,12 @@ pub fn to_xml(p: &Project) -> String {
         let cost = if r.rtype == ResourceType::Cost { a.cost } else { ac.map(|c| c.cost).unwrap_or(0.0) };
         w.el("Cost", cents(cost));
         w.opt("Finish", ac.and_then(|c| c.finish).map(dt));
+        if a.overtime > 0 { w.el("OvertimeWork",iso_duration(a.overtime.min(a.work))); }
         w.opt("Start", ac.and_then(|c| c.start).map(dt));
         w.el("Units", num(if r.rtype == ResourceType::Cost { 1.0 } else { a.units }));
         if r.rtype == ResourceType::Work {
             w.el("Work", iso_duration(a.work));
+            if a.contour != crate::work::Contour::Flat { w.el("WorkContour",(a.contour as u8).to_string()); }
         }
         w.close("Assignment");
     }
@@ -1145,6 +1160,21 @@ pub fn from_xml(xml: &str) -> Result<(Project, Vec<String>), String> {
                 dup_uids += 1;
                 continue;
             }
+            for comment in tn.children().filter(|c|c.is_comment()) {
+                if let Some(pair)=comment.text().and_then(|v|v.strip_prefix("ProjectFCG-pause ")).and_then(|v|v.split_once(' ')) {
+                    if let (Ok(after),Ok(gap))=(pair.0.parse(),pair.1.parse()) {
+                        t.pauses.push(crate::work::Pause{after,gap});
+                    }
+                }
+            }
+            if t.pauses.is_empty() && flag(tn,"ResumeValid")!=Some(false) {
+                if let (Some(start),Some(stop),Some(resume))=(date_time(tn,"Start"),date_time(tn,"Stop"),date_time(tn,"Resume")) {
+                    let cal=t.calendar.and_then(|id|p.base_calendar(id)).unwrap_or(&p.calendar);
+                    let after=cal.work_between(start,stop);
+                    let gap=cal.work_between(stop,resume);
+                    if after>0 && gap>0 && after<t.duration.minutes {t.pauses.push(crate::work::Pause{after,gap});}
+                }
+            }
             rows.push((id, t, date_time(tn, "Start")));
         }
     }
@@ -1268,11 +1298,15 @@ pub fn from_xml(xml: &str) -> Result<(Project, Vec<String>), String> {
             let units = float(a, "Units").unwrap_or(1.0).max(0.0);
             let work = dur_minutes(a, "Work").unwrap_or(0).max(0);
             let cost = float(a, "Cost").unwrap_or(0.0) / 100.0;
-            let asg = match r.rtype {
-                ResourceType::Work => Assignment { task: tu, resource: ru, units, work, cost: 0.0 },
-                ResourceType::Material => Assignment { task: tu, resource: ru, units, work: 0, cost: 0.0 },
-                ResourceType::Cost => Assignment { task: tu, resource: ru, units: 0.0, work: 0, cost },
+            let mut asg = match r.rtype {
+                ResourceType::Work => Assignment { overtime: 0, contour: Default::default(), task: tu, resource: ru, units, work, cost: 0.0 },
+                ResourceType::Material => Assignment { overtime: 0, contour: Default::default(), task: tu, resource: ru, units, work: 0, cost: 0.0 },
+                ResourceType::Cost => Assignment { overtime: 0, contour: Default::default(), task: tu, resource: ru, units: 0.0, work: 0, cost },
             };
+            if r.rtype == ResourceType::Work {
+                asg.overtime = dur_minutes(a,"OvertimeWork").unwrap_or(0).clamp(0,work);
+                asg.contour = crate::work::Contour::ALL.get(int(a,"WorkContour").unwrap_or(0) as usize).copied().unwrap_or_default();
+            }
             if !p.assignments.iter().any(|x| x.task == tu && x.resource == ru) {
                 p.assignments.push(asg);
             }

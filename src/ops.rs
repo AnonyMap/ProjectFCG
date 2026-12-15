@@ -382,6 +382,7 @@ impl Project {
         }
         let elapsed = d.elapsed;
         self.tasks[row].duration = d;
+        self.tasks[row].pauses.retain(|s| !elapsed && s.after < d.minutes);
         if has_work && !elapsed {
             // Work = Duration × Units, per the task type
             self.apply_duration_with_resources(row, d.minutes);

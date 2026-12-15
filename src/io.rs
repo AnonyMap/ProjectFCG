@@ -64,6 +64,8 @@ pub fn from_json(text: &str) -> Result<Project, String> {
 
 pub fn save(p: &Project, path: &Path) -> Result<(), String> {
     let json = to_json(p)?;
+    #[cfg(not(target_arch = "wasm32"))]
+    crate::recovery::backup_previous(path, json.as_bytes()).map_err(|e| format!("Could not back up {}: {e}", path.display()))?;
     // atomically, flushed to disk: a crash or power cut mid-save never
     // truncates the user's file
     crate::recovery::write_atomic(path, json.as_bytes()).map_err(|e| format!("Couldn't save {}: {e}", path.display()))

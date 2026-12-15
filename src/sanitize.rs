@@ -128,6 +128,14 @@ impl Project {
         // ---- tasks ----
         for t in self.tasks.iter_mut() {
             f.int(&mut t.duration.minutes, 0, MAX_MINUTES);
+            let mut last = 0;
+            let mut total = t.duration.minutes;
+            t.pauses.retain(|s| {
+                if s.after <= last || s.after >= t.duration.minutes || s.gap <= 0 || s.gap > MAX_MINUTES-total || t.duration.elapsed { return false; }
+                last = s.after;
+                total += s.gap;
+                true
+            });
             f.odt(&mut t.manual_start);
             f.odt(&mut t.constraint_date);
             f.odt(&mut t.deadline);
@@ -194,6 +202,7 @@ impl Project {
         for a in self.assignments.iter_mut() {
             f.num(&mut a.units, 0.0, 1e6, 1.0);
             f.int(&mut a.work, 0, crate::calendar::MAX_WORK);
+            f.int(&mut a.overtime, 0, a.work);
             f.num(&mut a.cost, -1e12, 1e12, 0.0);
         }
         // ---- board ----

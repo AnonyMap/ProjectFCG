@@ -1,6 +1,4 @@
-//! A small PDF writer: pages of vector drawing (lines, rectangles,
-//! polygons) and text in the standard Helvetica fonts, which every PDF
-//! viewer has, so nothing is embedded. Enough to print a Gantt chart.
+//! Vector PDF output with Helvetica and embedded Unicode fallback glyphs.
 //!
 //! Coordinates are in points (1/72 in) from the page's *top-left*, y down,
 //! like the screen; they're flipped when written.
@@ -126,6 +124,7 @@ pub fn text_width(text: &str, font: Font, size: f32) -> f32 {
         .chars()
         .map(|c| match c as u32 {
             0x20..=0x7E => table[(c as u32 - 0x20) as usize] as u32,
+            _ if win_ansi(c).is_none() => glyph(c).get_width() as u32 * 1000 / 16,
             _ => 556,
         })
         .sum();
@@ -157,11 +156,12 @@ pub struct Page {
     pub w: f32,
     pub h: f32,
     ops: String,
+    glyphs: Vec<char>,
 }
 
 impl Page {
     pub fn new(w: f32, h: f32) -> Self {
-        Page { w, h, ops: String::new() }
+        Page { w, h, ops: String::new(), glyphs: Vec::new() }
     }
 
     fn y(&self, y: f32) -> f32 {
@@ -208,6 +208,29 @@ impl Page {
 
     /// Text with its baseline at `y`.
     pub fn text(&mut self, x: f32, y: f32, text: &str, font: Font, size: f32, color: Rgb) {
+        if text.chars().any(|c|win_ansi(c).is_none()) {
+            let mut cursor = x;
+            let mut plain = String::new();
+            for c in text.chars() {
+                if win_ansi(c).is_some() {
+                    plain.push(c);
+                    continue;
+                }
+                if !plain.is_empty() {
+                    self.text(cursor,y,&plain,font,size,color);
+                    cursor += text_width(&plain,font,size);
+                    plain.clear();
+                }
+                let i = self.glyphs.iter().position(|&g|g==c).unwrap_or_else(||{
+                    self.glyphs.push(c);
+                    self.glyphs.len()-1
+                });
+                let _ = writeln!(self.ops,"BT {} rg /U{} {size:.2} Tf {cursor:.2} {:.2} Td <{:02X}> Tj ET",color.ops(),i/100,self.y(y),i%100);
+                cursor += glyph(c).get_width() as f32 * size / 16.;
+            }
+            if !plain.is_empty() { self.text(cursor,y,&plain,font,size,color); }
+            return;
+        }
         let mut bytes = String::new();
         for c in text.chars() {
             let b = win_ansi(c).unwrap_or(b'?');
@@ -245,6 +268,58 @@ impl Page {
     }
 }
 
+fn utf16(text: &str) -> String {
+    text.encode_utf16().map(|u| format!("{u:04X}")).collect()
+}
+
+fn glyph(c: char) -> &'static unifont::Glyph {
+    unifont::get_glyph(c)
+        .or_else(|| unifont::get_glyph('?'))
+        .unwrap()
+}
+
+// Type 3 fonts contain only used glyphs. Map each code back to UTF-16 for
+// search, copying and screen readers. One font holds up to 100 characters.
+fn unicode_font(
+    chars: &[char],
+    out: &mut Vec<u8>,
+    obj: &mut impl FnMut(&mut Vec<u8>, &[u8]) -> usize,
+) -> usize {
+    fn stream(s: &str) -> Vec<u8> {
+        format!("<< /Length {} >>\nstream\n{s}\nendstream", s.len()).into_bytes()
+    }
+    let mut cmap = format!("/CIDInit /ProcSet findresource begin\n12 dict begin\nbegincmap\n/CIDSystemInfo << /Registry (Adobe) /Ordering (UCS) /Supplement 0 >> def\n/CMapName /ProjectFCG def\n/CMapType 2 def\n1 begincodespacerange\n<00> <FF>\nendcodespacerange\n{} beginbfchar\n",chars.len());
+    let (mut names, mut widths, mut procs) = (String::new(), String::new(), String::new());
+    for (i, &c) in chars.iter().enumerate() {
+        let g = glyph(c);
+        let width = g.get_width();
+        let mut draw = format!("{width} 0 0 -2 {width} 14 d1\n");
+        for y in 0..16 {
+            let mut x = 0;
+            while x < width {
+                if !g.get_pixel(x, y) {
+                    x += 1;
+                    continue;
+                }
+                let first = x;
+                while x < width && g.get_pixel(x, y) {
+                    x += 1;
+                }
+                let _ = writeln!(draw, "{first} {} {} 1 re", 13 - y as i32, x - first);
+            }
+        }
+        draw.push('f');
+        let id = obj(out, &stream(&draw));
+        let _ = write!(procs, " /g{i} {id} 0 R");
+        let _ = write!(names, " /g{i}");
+        let _ = write!(widths, " {width}");
+        let _ = writeln!(cmap, "<{i:02X}> <{}>", utf16(&c.to_string()));
+    }
+    cmap.push_str("endbfchar\nendcmap\nCMapName currentdict /CMap defineresource pop\nend end");
+    let map = obj(out, &stream(&cmap));
+    obj(out,format!("<< /Type /Font /Subtype /Type3 /FontBBox [0 -2 16 14] /FontMatrix [0.0625 0 0 0.0625 0 0] /CharProcs <<{procs} >> /Resources << >> /Encoding << /Type /Encoding /Differences [0{names}] >> /FirstChar 0 /LastChar {} /Widths [{widths}] /ToUnicode {map} 0 R >>",chars.len()-1).as_bytes())
+}
+
 /// Assemble pages into a PDF file.
 pub fn write(pages: &[Page], title: &str) -> Vec<u8> {
     let mut out: Vec<u8> = b"%PDF-1.4\n%\xE2\xE3\xCF\xD3\n".to_vec();
@@ -264,10 +339,16 @@ pub fn write(pages: &[Page], title: &str) -> Vec<u8> {
     obj(&mut out, format!("<< /Type /Pages /Count {n} /Kids [{}] >>", kids.join(" ")).as_bytes());
     obj(&mut out, b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>");
     obj(&mut out, b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>");
-    let esc: String = title.chars().map(|c| if c.is_ascii() && !matches!(c, '(' | ')' | '\\') { c } else { '?' }).collect();
-    obj(&mut out, format!("<< /Title ({esc}) /Producer (ProjectFCG {}) >>", env!("CARGO_PKG_VERSION")).as_bytes());
+    obj(&mut out, format!("<< /Title <FEFF{}> /Producer (ProjectFCG {}) >>",utf16(title),env!("CARGO_PKG_VERSION")).as_bytes());
     obj(&mut out, b"<< >>"); // 6: spare (keeps page numbering simple)
+    let mut next_font = 7 + 2*n;
     for p in pages {
+        let mut fonts = String::new();
+        for (i,chunk) in p.glyphs.chunks(100).enumerate() {
+            next_font += chunk.len()+1;
+            let _ = write!(fonts," /U{i} {next_font} 0 R");
+            next_font += 1;
+        }
         let data = miniz_oxide::deflate::compress_to_vec_zlib(p.ops.as_bytes(), 6);
         let mut body = format!("<< /Length {} /Filter /FlateDecode >>\nstream\n", data.len()).into_bytes();
         body.extend_from_slice(&data);
@@ -275,8 +356,13 @@ pub fn write(pages: &[Page], title: &str) -> Vec<u8> {
         let c = obj(&mut out, &body);
         obj(
             &mut out,
-            format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {:.2} {:.2}] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents {c} 0 R >>", p.w, p.h).as_bytes(),
+            format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {:.2} {:.2}] /Resources << /Font << /F1 3 0 R /F2 4 0 R{fonts} >> >> /Contents {c} 0 R >>", p.w, p.h).as_bytes(),
         );
+    }
+    for page in pages {
+        for chunk in page.glyphs.chunks(100) {
+            unicode_font(chunk, &mut out, &mut obj);
+        }
     }
     let xref = out.len();
     let mut x = format!("xref\n0 {}\n0000000000 65535 f \n", offsets.len() + 1);

@@ -23,14 +23,14 @@ window.addEventListener('keydown', (e) => {
 }, true);
 
 const PFCG_TYPES = {
-  project: [{ description: 'Projects (ProjectFCG, MS Project XML)', accept: { 'application/octet-stream': ['.pfcg', '.ganttry', '.gantry', '.xml'] } }],
+  project: [{ description: 'Projects (ProjectFCG, MPP, XML)', accept: { 'application/octet-stream': ['.pfcg', '.ganttry', '.gantry', '.xml', '.mpp'] } }],
   pfcg: [{ description: 'ProjectFCG project', accept: { 'application/octet-stream': ['.pfcg'] } }],
   csv: [{ description: 'CSV', accept: { 'text/csv': ['.csv'] } }],
   xml: [{ description: 'MS Project XML', accept: { 'application/xml': ['.xml'] } }],
   pdf: [{ description: 'PDF', accept: { 'application/pdf': ['.pdf'] } }],
   png: [{ description: 'PNG image', accept: { 'image/png': ['.png'] } }],
 };
-const PFCG_ACCEPT = { project: '.pfcg,.ganttry,.gantry,.xml', csv: '.csv' };
+const PFCG_ACCEPT = { project: '.pfcg,.ganttry,.gantry,.xml,.mpp', csv: '.csv' };
 
 function pfcg_can_save_in_place() { return 'showSaveFilePicker' in window; }
 function pfcg_has_handle() { return pfcgHandle !== null; }

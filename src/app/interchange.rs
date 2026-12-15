@@ -149,3 +149,49 @@ fn jira_import(app: &mut ProjectFcgApp, ctx: &egui::Context) {
         app.dialogs.message = Some(("Jira CSV imported".into(), msg));
     }
 }
+
+impl ProjectFcgApp {
+    pub fn portfolio_file(&mut self, mode: super::filebrowser::Mode, name: &str, bytes: &[u8]) {
+        use super::filebrowser::Mode;
+        let parsed = if name.to_lowercase().ends_with(".mpp") {
+            crate::mpp::read(bytes).map(|v|v.0)
+        } else { std::str::from_utf8(bytes).map_err(|e|e.to_string()).and_then(|text| {
+            if name.to_lowercase().ends_with(".xml") {
+                crate::mspdi::from_xml(text).map(|v|v.0)
+            } else { crate::io::from_json(text) }
+        }) };
+        let source = match parsed { Ok(p) => p, Err(e) => return self.error(e) };
+        match mode {
+            Mode::CompareProject => {
+                let mut current = self.project.clone();
+                crate::schedule(&mut current);
+                self.dialogs.message = Some(("Schedule changes".into(), current.compare_project(&source)));
+            }
+            Mode::InsertProject => {
+                if let Some(row) = self.edit_project("Insert project",|p|p.insert_project(&source)) {
+                    self.select_index(row);
+                    self.set_status("Inserted schedule snapshot. Link tasks across projects with Predecessors. Source files are unchanged.");
+                }
+            }
+            Mode::ResourcePool => {
+                if let Some(ids) = self.edit_project("Update resource pool",|p|p.share_resources(&source,true)) {
+                    self.set_status(format!("Updated {} resources by name. Undo to restore previous settings.",ids.len()));
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+impl ProjectFcgApp {
+    pub fn open_mpp(&mut self, bytes: &[u8]) {
+        match crate::mpp::read(bytes) {
+            Ok((p, report)) => {
+                self.replace_project(p, None);
+                self.dirty = true;
+                self.dialogs.message = Some(("Microsoft Project import".into(), report));
+            }
+            Err(e) => self.error(e),
+        }
+    }
+}

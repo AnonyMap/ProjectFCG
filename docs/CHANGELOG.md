@@ -2,6 +2,16 @@
 
 What each version added, newest first, with the bugs that reviews and fuzzing found along the way. The [README](../README.md) describes the app as it is now.
 
+## 0.16.0 — Master schedules, MPP import and split tasks
+
+- Open MPP14 files locally on desktop and web. Review the conversion report and save a new ProjectFCG plan. MPP writing and older formats are unsupported.
+- Insert schedule snapshots in a master plan, link tasks across projects, share a resource pool and compare revisions by task UID.
+- Split tasks with working-time pauses. Gantt bars, workload, leveling, progress, baseline planning and printed schedules account for the gaps.
+- Choose eight assignment work contours and price overtime minutes at the resource’s overtime rate within existing work.
+- Print searchable Unicode labels with embedded fallback glyphs.
+- Desktop saves keep ten previous versions alongside the original plan. Look for the folder ending in `.versions`.
+- Headless command tests now disable native file dialogs.
+
 ## 0.15.2 — Saving, recovery and earned value
 
 - A failed browser open leaves Save pointing at the original file. Each tab keeps its own AutoRecover copy.

@@ -288,7 +288,10 @@ fn bookings_from_calc(p: &Project, rows: impl Iterator<Item = usize>, idx: &Hash
         if let Some(c) = p.calc.assignments.get(ai) {
             if let (Some(s), Some(f)) = (c.start, c.finish) {
                 if f > s {
-                    book.entry(a.resource).or_default().push((ti, (s, f, a.units)));
+                    if let Some(ri)=p.resource_index(a.resource) {
+                        let parts=p.bookings(ai,ti,p.assignment_calendar(ai,ri),s,f);
+                        book.entry(a.resource).or_default().extend(parts.into_iter().map(|b|(ti,b)));
+                    }
                 }
             }
         }
@@ -310,7 +313,8 @@ fn rebook(p: &Project, r: usize, ridx: &HashMap<u32, usize>, book: &mut Book) {
         let Some(&ri) = ridx.get(&a.resource) else { continue };
         if let Some((s, f)) = crate::resources::assignment_dates(p, p.assignment_calendar(ai, ri), ai, r, ri) {
             if f > s {
-                book.entry(a.resource).or_default().push((r, (s, f, a.units)));
+                let parts=p.bookings(ai,r,p.assignment_calendar(ai,ri),s,f);
+                book.entry(a.resource).or_default().extend(parts.into_iter().map(|b|(r,b)));
             }
         }
     }
@@ -496,12 +500,14 @@ fn level_impl(p: &mut Project, rows: Option<&[usize]>, always_fresh: bool, ctl: 
                 continue;
             }
             let fits = |c: NaiveDateTime| -> bool {
-                my.iter().all(|&(ri, ru, u, span, ai)| {
+                my.iter().all(|&(ri, ru, _, span, ai)| {
                     let cal = p.assignment_calendar(ai, ri);
                     let a = cal.next_working_start(c);
-                    let b = cal.add_work(a, span);
-                    let load = book.get(&ru).map(|bk| peak_load(bk, a, b)).unwrap_or(0.0);
-                    load + u <= p.resources[ri].max_units + 1e-6
+                    let b = cal.add_work(a, p.tasks[t].span_minutes(span));
+                    p.bookings(ai,t,cal,a,b).into_iter().all(|(x,y,u)| {
+                        let load = book.get(&ru).map(|bk| peak_load(bk,x,y)).unwrap_or(0.0);
+                        load + u <= p.resources[ri].max_units + 1e-6
+                    })
                 })
             };
             let mut tries: Vec<NaiveDateTime> = vec![s0];
@@ -591,13 +597,12 @@ fn level_impl(p: &mut Project, rows: Option<&[usize]>, always_fresh: bool, ctl: 
 
 /// Record a placed task's bookings (as the scheduler will place them).
 fn place(p: &Project, my: &[(usize, u32, f64, i64, usize)], at: NaiveDateTime, book: &mut Book, row: usize) {
-    for &(ri, ru, u, span, ai) in my {
+    for &(ri, ru, _, span, ai) in my {
         let cal = p.assignment_calendar(ai, ri);
         let a = cal.next_working_start(at);
-        let b = cal.add_work(a, span);
-        if b > a {
-            book.entry(ru).or_default().push((row, (a, b, u)));
-        }
+        let b = cal.add_work(a, p.tasks[row].span_minutes(span));
+        let parts=p.bookings(ai,row,cal,a,b);
+        book.entry(ru).or_default().extend(parts.into_iter().map(|b|(row,b)));
     }
 }
 

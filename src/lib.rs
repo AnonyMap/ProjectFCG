@@ -18,8 +18,10 @@ pub mod jira;
 pub mod leveling;
 pub mod model;
 pub mod mspdi;
+pub mod mpp;
 pub mod ops;
 pub mod pdf;
+pub mod portfolio;
 pub mod recovery;
 pub mod recurring;
 pub mod releases;
@@ -30,6 +32,7 @@ pub mod schedule;
 pub mod system;
 pub mod tracking;
 pub mod views;
+pub mod work;
 
 pub use model::{Project, Task};
 pub use schedule::schedule;

@@ -363,16 +363,18 @@ pub fn print_pdf(app: &ProjectFcgApp, o: &PrintOptions) -> Vec<u8> {
                         }
                         _ => {
                             let hh = (ROW_H * st.height * fmt.layout.bar_scale / 2.0).clamp(1.0, ROW_H * 0.4);
-                            if inactive {
-                                pg.rect_stroke(xa, mid - hh, xb - xa, hh * 2.0, rgb(st.border), 0.6);
-                            } else {
-                                pg.rect(xa, mid - hh, xb - xa, hh * 2.0, rgb(st.fill));
-                                pg.rect_stroke(xa, mid - hh, xb - xa, hh * 2.0, rgb(st.border), 0.4);
-                            }
-                            let pct = (t.calc.percent_complete / 100.0).clamp(0.0, 1.0) as f32;
-                            if pct > 0.0 {
-                                let ps = fmt.styles.get(BarCategory::Progress);
-                                pg.rect(xa, mid - hh * 0.4, (xb - xa) * pct, hh * 0.8, rgb(ps.fill));
+                            for (start,finish,pct) in app.project.bar_segments(i) {
+                                let (xa,xb)=(sc.x(start),sc.x(finish).max(sc.x(start)+1.));
+                                if inactive {
+                                    pg.rect_stroke(xa, mid - hh, xb - xa, hh * 2.0, rgb(st.border), 0.6);
+                                } else {
+                                    pg.rect(xa, mid - hh, xb - xa, hh * 2.0, rgb(st.fill));
+                                    pg.rect_stroke(xa, mid - hh, xb - xa, hh * 2.0, rgb(st.border), 0.4);
+                                }
+                                if pct > 0.0 {
+                                    let ps = fmt.styles.get(BarCategory::Progress);
+                                    pg.rect(xa, mid - hh * 0.4, (xb - xa) * pct, hh * 0.8, rgb(ps.fill));
+                                }
                             }
                         }
                     }

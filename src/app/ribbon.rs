@@ -668,6 +668,19 @@ fn resource_tab(app: &mut ProjectFcgApp, ui: &mut egui::Ui) {
 
 fn project_tab(app: &mut ProjectFcgApp, ui: &mut egui::Ui) {
     let ctx = ui.ctx().clone();
+    group(ui, "Projects", |ui| {
+        ui.vertical(|ui| {
+            if small(ui, "⇄", "Compare", "Compare the current schedule with an earlier version by task UID", true) {
+                app.execute(Command::CompareProject,&ctx);
+            }
+            if small(ui, "+", "Insert project", "Embed a schedule under a summary. Matching resources use this plan’s pool. Link tasks across summaries as usual.", true) {
+                app.execute(Command::InsertProject,&ctx);
+            }
+            if small(ui, "♟", "Update pool", "Import resources from another plan, replacing matching names including rates and calendars. Undo to revert.", true) {
+                app.execute(Command::ResourcePool,&ctx);
+            }
+        });
+    });
     group(ui, "Properties", |ui| {
         if big(ui, "ℹ", "Project\nInformation", "Project start date, calendar and statistics", true) {
             app.execute(Command::ProjectInfo, &ctx);

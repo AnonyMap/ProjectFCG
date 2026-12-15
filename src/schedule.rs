@@ -447,6 +447,11 @@ impl SpanSet {
         }
         let mut warnings = vec![];
         for i in 0..n {
+            if !st.is_summary[i] {
+                for (_, minutes) in &mut parts[i] {
+                    *minutes = p.tasks[i].span_minutes(*minutes);
+                }
+            }
             if !elapsed[i] && !st.is_summary[i] && parts[i].iter().any(|&(c, m)| m > 0 && !cals[c].has_any_working_time()) {
                 warnings.push(format!("Task {}: its calendar and its resources' calendars have no working time in common (it's scheduled as if in elapsed time).", i + 1));
             }
@@ -507,6 +512,12 @@ pub(crate) struct Prepared {
 
 pub(crate) fn prepare(p: &mut Project) -> Prepared {
     p.normalize_outline();
+    for a in &mut p.assignments {
+        a.overtime = a.overtime.clamp(0,a.work.max(0));
+    }
+    for t in &mut p.tasks {
+        t.pauses.retain(|s| !t.duration.elapsed && s.after < t.duration.minutes);
+    }
     let st = Structure::build(p);
     let g = build_graph(p, &st);
     let cal = p.calendar.clone();
@@ -1186,7 +1197,7 @@ pub fn refresh_structure(p: &mut Project) {
             let f = if t.duration.elapsed {
                 crate::calendar::plus_minutes(s, t.duration.minutes)
             } else {
-                cal.add_work(s, t.duration.minutes)
+                cal.add_work(s, t.span_minutes(t.duration.minutes))
             };
             t.calc.start = Some(s);
             t.calc.finish = Some(f);

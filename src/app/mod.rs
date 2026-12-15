@@ -758,6 +758,7 @@ impl ProjectFcgApp {
     /// A file's contents without a path (dropped onto the web page): a
     /// plan or Project XML. Save will ask where to save it.
     pub fn open_bytes(&mut self, name: String, bytes: Vec<u8>) {
+        if name.to_lowercase().ends_with(".mpp") { return self.open_mpp(&bytes); }
         #[cfg(target_arch = "wasm32")]
         self.web_dropped(name, bytes);
         #[cfg(not(target_arch = "wasm32"))]
@@ -775,6 +776,12 @@ impl ProjectFcgApp {
     }
 
     pub fn open_path(&mut self, path: PathBuf) {
+        if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("mpp")) {
+            return match std::fs::read(&path) {
+                Ok(bytes) => self.open_mpp(&bytes),
+                Err(e) => self.error(e.to_string()),
+            };
+        }
         if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("xml")) {
             return self.open_xml(path);
         }
@@ -885,7 +892,11 @@ impl ProjectFcgApp {
     /// Pick an existing file: a project to open, or a file to import.
     pub fn pick_open_for(&mut self, mode: filebrowser::Mode) {
         #[cfg(target_arch = "wasm32")]
-        self.web_open(if mode == filebrowser::Mode::ImportJiraCsv { web::OpenKind::JiraCsv } else { web::OpenKind::Project });
+        self.web_open(match mode {
+            filebrowser::Mode::ImportJiraCsv => web::OpenKind::JiraCsv,
+            filebrowser::Mode::Open => web::OpenKind::Project,
+            other => web::OpenKind::Portfolio(other),
+        });
         #[cfg(not(target_arch = "wasm32"))]
         self.pick_open_native(mode);
     }
@@ -899,7 +910,7 @@ impl ProjectFcgApp {
                 d.set_title("Import Jira CSV").add_filter("CSV", &["csv"])
             } else {
                 d.set_title("Open")
-                    .add_filter("Projects (ProjectFCG, MS Project XML)", &[crate::io::EXTENSION, crate::io::LEGACY_EXTENSIONS[0], crate::io::LEGACY_EXTENSIONS[1], "xml"])
+                    .add_filter("Projects (ProjectFCG, MPP, XML)", &[crate::io::EXTENSION, crate::io::LEGACY_EXTENSIONS[0], crate::io::LEGACY_EXTENSIONS[1], "xml", "mpp"])
                     .add_filter("ProjectFCG project", &[crate::io::EXTENSION, crate::io::LEGACY_EXTENSIONS[0], crate::io::LEGACY_EXTENSIONS[1]])
                     .add_filter("MS Project XML", &["xml"])
             };
@@ -1022,6 +1033,12 @@ impl ProjectFcgApp {
             }
             filebrowser::Mode::ImportJiraCsv => self.start_jira_import(path),
             filebrowser::Mode::Open => self.open_path(path),
+            mode @ (filebrowser::Mode::InsertProject | filebrowser::Mode::ResourcePool | filebrowser::Mode::CompareProject) => {
+                match std::fs::read(&path) {
+                    Ok(bytes) => self.portfolio_file(mode, &path.display().to_string(), &bytes),
+                    Err(e) => self.error(e.to_string()),
+                }
+            }
             filebrowser::Mode::SaveAs => {
                 let after = self.pending.take();
                 if self.save_to(path) {
@@ -1407,6 +1424,9 @@ impl ProjectFcgApp {
             ShowAllSubtasks => self.project.show_outline_level(None),
             OutlineLevel(l) => self.project.show_outline_level(l),
 
+            CompareProject => self.pick_open_for(filebrowser::Mode::CompareProject),
+            InsertProject => self.pick_open_for(filebrowser::Mode::InsertProject),
+            ResourcePool => self.pick_open_for(filebrowser::Mode::ResourcePool),
             ProjectInfo => self.dialogs.open_project_info(&self.project),
             WorkingTime => self.dialogs.open_working_time(&self.project),
             Calculate => {

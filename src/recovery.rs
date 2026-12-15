@@ -340,3 +340,44 @@ mod tests {
         let _ = std::fs::remove_dir_all(d);
     }
 }
+
+/// Preserve the previous on-disk version before replacing it. A dedicated
+/// directory per file keeps revisions directly openable in the file picker.
+pub fn backup_previous(path: &Path, replacement: &[u8]) -> std::io::Result<()> {
+    let target = match path.canonicalize() {
+        Ok(p) => p,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(e),
+    };
+    let previous = std::fs::read(&target)?;
+    if previous == replacement {
+        return Ok(());
+    }
+    let mut dir = target.clone().into_os_string();
+    dir.push(".versions");
+    let dir = PathBuf::from(dir);
+    std::fs::create_dir_all(&dir)?;
+    let stamp = chrono::Utc::now().format("%Y%m%dT%H%M%S%.9fZ");
+    let name = format!("revision-{stamp}-{}.pfcg", std::process::id());
+    let dest = dir.join(&name);
+    let mut file = std::fs::OpenOptions::new().write(true).create_new(true).open(&dest)?;
+    file.set_permissions(std::fs::metadata(&target)?.permissions())?;
+    file.write_all(&previous)?;
+    file.sync_all()?;
+    drop(file);
+    let mut revisions = Vec::new();
+    for entry in std::fs::read_dir(&dir)? {
+        let entry = entry?;
+        let key = entry.file_name();
+        let Some(key) = key.to_str() else { continue };
+        let Some((date, pid)) = key.strip_prefix("revision-").and_then(|s| s.strip_suffix(".pfcg")).and_then(|s| s.split_once('-')) else { continue };
+        if pid.parse::<u32>().is_ok() && chrono::NaiveDateTime::parse_from_str(date, "%Y%m%dT%H%M%S%.9fZ").is_ok() && entry.file_type()?.is_file() {
+            revisions.push(entry.path());
+        }
+    }
+    revisions.sort_unstable();
+    for old in revisions.iter().rev().skip(10) {
+        std::fs::remove_file(old)?;
+    }
+    Ok(())
+}

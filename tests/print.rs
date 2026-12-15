@@ -104,3 +104,17 @@ fn bar_text_left_of_the_printed_dates_isnt_drawn() {
     assert!(drawn.contains("(Late)"), "the drawing was read");
     assert!(!drawn.contains("Zebulon"), "Early's bar ends before the range, so its label isn't printed over the table");
 }
+
+#[test]
+fn unicode_labels_are_searchable_across_pdf_pages() {
+    use projectfcg::pdf::{Font,Page,Rgb};
+    let mut pages=vec![Page::new(500.,200.),Page::new(500.,200.)];
+    for (page,label) in pages.iter_mut().zip(["工程計画","Δοκιμή Москва"]) {
+        page.text(20.,30.,label,Font::Regular,12.,Rgb::BLACK);
+    }
+    let pdf=projectfcg::pdf::write(&pages,"工程");
+    assert!(String::from_utf8_lossy(&pdf).contains("/ToUnicode"));
+    if let Some(text)=text_of(&pdf,"unicode"){
+        assert!(text.contains("工程計画") && text.contains("Москва"),"{text}");
+    }
+}

@@ -177,3 +177,20 @@ fn closing_normally_leaves_nothing_behind() {
     assert!(rec.orphans(SystemTime::now() + Duration::from_secs(600)).is_empty());
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[test]
+fn saves_retain_ten_distinct_previous_versions() {
+    let d = tmp("versions");
+    let path = d.join("plan.pfcg");
+    let mut p = plan();
+    for n in 0..13 {
+        p.title = n.to_string();
+        projectfcg::io::save(&p, &path).unwrap();
+        projectfcg::io::save(&p, &path).unwrap();
+    }
+    let mut saved: Vec<_> = std::fs::read_dir(d.join("plan.pfcg.versions")).unwrap()
+        .map(|e| projectfcg::io::load(&e.unwrap().path()).unwrap().title.parse::<u32>().unwrap()).collect();
+    saved.sort();
+    assert_eq!(saved, (2..12).collect::<Vec<_>>());
+    std::fs::remove_dir_all(d).unwrap();
+}

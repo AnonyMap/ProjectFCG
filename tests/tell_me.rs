@@ -151,6 +151,8 @@ struct H {
 impl H {
     fn new() -> Self {
         let mut app = ProjectFcgApp::new(sample::software_release());
+        // Run the file commands without opening native dialogs on the desktop.
+        app.use_portal = false;
         app.prefs_path = None;
         let mut h = H { ctx: egui::Context::default(), app, t: 0.0 };
         h.frame(vec![]);

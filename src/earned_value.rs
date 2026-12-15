@@ -240,6 +240,10 @@ fn share(cal: &crate::calendar::Calendar, s: NaiveDateTime, f: NaiveDateTime, at
 
 /// Planned value of a task's baseline at `at`, by its earned value method.
 pub fn planned(b: &Baseline, method: EvMethod, cal: &crate::calendar::Calendar, at: NaiveDateTime) -> f64 {
+    planned_with_pauses(b,method,cal,at,&[])
+}
+
+fn planned_with_pauses(b:&Baseline,method:EvMethod,cal:&crate::calendar::Calendar,at:NaiveDateTime,pauses:&[crate::work::Pause])->f64 {
     let started = at > b.start || at >= b.finish;
     let finished = at >= b.finish;
     match method {
@@ -254,7 +258,11 @@ pub fn planned(b: &Baseline, method: EvMethod, cal: &crate::calendar::Calendar, 
         _ => {
             let (st, en) = (b.cost_at_start, b.cost_at_end);
             let prorated = b.cost - st - en;
-            prorated * share(cal, b.start, b.finish, at) + if started { st } else { 0.0 } + if finished { en } else { 0.0 }
+            let fraction = if !pauses.is_empty() && at > b.start && at < b.finish {
+                let elapsed = crate::work::productive(cal.work_between(b.start,at),pauses);
+                (elapsed as f64 / b.duration.max(1) as f64).clamp(0.,1.)
+            } else { share(cal,b.start,b.finish,at) };
+            prorated * fraction + if started { st } else { 0.0 } + if finished { en } else { 0.0 }
         }
     }
 }
@@ -364,7 +372,8 @@ impl Project {
             ev[i].acwp += t.fixed_cost * t.percent_complete * factor[i] / 100.0;
             if let Some(b) = self.ev_baseline_of(i) {
                 let cal = self.scheduled_duration_calendar(i);
-                let pv = planned(&b, t.ev_method, &cal, at);
+                let pauses = t.baseline_pauses.get(&(self.settings.ev_baseline.min(10) as usize)).map(Vec::as_slice).unwrap_or_default();
+                let pv = planned_with_pauses(&b,t.ev_method,&cal,at,pauses);
                 ev[i].bac = b.cost;
                 ev[i].bcws = pv;
                 ev[i].bcwp = earned(t.ev_method, b.cost, t.percent_complete * factor[i], t.physical_percent * factor[i], pv);

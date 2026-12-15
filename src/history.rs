@@ -48,6 +48,8 @@ impl Delta {
 /// compile error, so undo can't silently miss a new field.
 pub fn same_task(a: &Task, b: &Task) -> bool {
     let Task {
+        pauses,
+        baseline_pauses,
         uid,
         name,
         outline_level,
@@ -85,7 +87,7 @@ pub fn same_task(a: &Task, b: &Task) -> bool {
         ev_method,
         calc: _,
     } = a;
-    *uid == b.uid
+    *baseline_pauses == b.baseline_pauses && *pauses == b.pauses && *uid == b.uid
         && *name == b.name
         && *outline_level == b.outline_level
         && *mode == b.mode

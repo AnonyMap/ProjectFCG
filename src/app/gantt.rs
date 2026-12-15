@@ -885,18 +885,22 @@ fn paint_task(
         paint_end(p, shape, c, rr, c32(st.fill), true);
         rr
     } else {
-        let r = paint_bar(p, g.x0, g.x1, g.mid, g.half_h, &st);
+        let r = Rect::from_min_max(pos2(g.x0,g.mid-g.half_h),pos2(g.x1,g.mid+g.half_h));
+        if !t.pauses.is_empty() && !t.calc.is_summary {
+            p.line_segment([pos2(g.x0,g.mid),pos2(g.x1,g.mid)], Stroke::new(1.,c32(st.border)));
+        }
+        let ps = super::bars::style(fmt, C::Progress);
+        for (a,b,pct) in app.project.bar_segments(i) {
+            let segment = paint_bar(p,xf.x(a),xf.x(b).max(xf.x(a)+1.),g.mid,g.half_h,&st);
+            if pct > 0.0 && ps.show {
+                let ph = super::bars::half_h(app,&ps).min(g.half_h);
+                let pr=Rect::from_min_max(pos2(segment.left(),g.mid-ph),pos2(segment.left()+segment.width()*pct,g.mid+ph));
+                p.rect_filled(pr,0.,c32(ps.fill));
+            }
+        }
         let end_col = if cat == C::Summary { c32(st.fill) } else { c32(st.border) };
         paint_end(p, st.start_shape, g.x0, r, end_col, true);
         paint_end(p, st.end_shape, g.x1, r, end_col, false);
-        // progress inside the bar
-        let pct = (t.calc.percent_complete / 100.0).clamp(0.0, 1.0) as f32;
-        let ps = super::bars::style(fmt, C::Progress);
-        if pct > 0.0 && ps.show {
-            let ph = super::bars::half_h(app, &ps).min(g.half_h);
-            let pr = Rect::from_min_max(pos2(r.left(), g.mid - ph), pos2(r.left() + r.width() * pct, g.mid + ph));
-            p.rect_filled(pr, 0.0, c32(ps.fill));
-        }
         r
     };
     paint_texts(app, p, i, r, &st, font);

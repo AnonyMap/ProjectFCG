@@ -11,6 +11,9 @@ pub enum Mode {
     SaveAs,
     ExportCsv,
     ExportRisksCsv,
+    CompareProject,
+    InsertProject,
+    ResourcePool,
     ImportJiraCsv,
     ExportJiraCsv,
     ExportXml,
@@ -21,7 +24,7 @@ pub enum Mode {
 impl Mode {
     /// Picks an existing file (rather than naming a new one).
     pub fn is_open(self) -> bool {
-        matches!(self, Mode::Open | Mode::ImportJiraCsv)
+        matches!(self, Mode::Open | Mode::CompareProject | Mode::InsertProject | Mode::ResourcePool | Mode::ImportJiraCsv)
     }
 }
 
@@ -107,6 +110,9 @@ impl FileBrowser {
         self.frames += 1;
         let title = match self.mode {
             Mode::Open => "Open",
+            Mode::CompareProject => "Compare with earlier plan",
+            Mode::InsertProject => "Insert project snapshot",
+            Mode::ResourcePool => "Update pool from project",
             Mode::SaveAs => "Save As",
             Mode::ExportCsv => "Export as CSV",
             Mode::ExportRisksCsv => "Export Risk Register",
@@ -145,7 +151,7 @@ impl FileBrowser {
                     let matches = is_dir
                         || self.show_all
                         || if ext == crate::io::EXTENSION {
-                            crate::io::is_project_file(&name) || name.to_lowercase().ends_with(".xml")
+                            crate::io::is_project_file(&name) || name.to_lowercase().ends_with(".mpp") || name.to_lowercase().ends_with(".xml")
                         } else {
                             name.to_lowercase().ends_with(&format!(".{ext}"))
                         };
