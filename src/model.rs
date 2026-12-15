@@ -210,6 +210,9 @@ impl TaskStatus {
 /// A saved baseline of a task (Project ▸ Set Baseline; Baseline 0–10).
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Baseline {
+    /// Summary overhead, separate from child costs. Older snapshots and XML omit it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub summary_fixed_cost: Option<f64>,
     pub start: NaiveDateTime,
     pub finish: NaiveDateTime,
     /// Working minutes.

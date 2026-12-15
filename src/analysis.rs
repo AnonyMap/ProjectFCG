@@ -103,7 +103,8 @@ impl Project {
         let take = |t: &crate::model::Task| -> Option<Baseline> {
             let (s, f) = (t.calc.start?, t.calc.finish?);
             let duration = if t.calc.is_summary { t.calc.summary_duration } else { t.duration.minutes };
-            Some(Baseline { start: s, finish: f, duration, work: t.calc.work, cost: t.calc.cost, cost_at_start: t.calc.cost_at_start, cost_at_end: t.calc.cost_at_end })
+            Some(Baseline { summary_fixed_cost: t.calc.is_summary.then_some(t.fixed_cost),
+                start: s, finish: f, duration, work: t.calc.work, cost: t.calc.cost, cost_at_start: t.calc.cost_at_start, cost_at_end: t.calc.cost_at_end })
         };
         match rows {
             None => {
@@ -112,6 +113,7 @@ impl Project {
                 }
             }
             Some(rows) => {
+                let inactive = self.inactive_mask();
                 for &r in rows {
                     if r < self.tasks.len() {
                         let end = self.subtree_end(r);
@@ -122,16 +124,24 @@ impl Project {
                         for a in self.ancestors_of(r) {
                             // roll up: span of the subtasks' baselines, sums of work and cost
                             let end = self.subtree_end(a);
-                            let kids: Vec<Baseline> = (a + 1..end)
-                                .filter(|&j| !self.tasks[j].calc.is_summary)
-                                .filter_map(|j| self.tasks[j].baseline_slot(n))
-                                .collect();
+                            // Ancestors are visited inside out. Each direct child
+                            // already includes its own overhead and descendants.
+                            let mut kids = Vec::new();
+                            let mut j = a + 1;
+                            while j < end {
+                                if inactive[a] || !inactive[j] {
+                                    kids.extend(self.tasks[j].baseline_slot(n));
+                                }
+                                j = self.subtree_end(j);
+                            }
                             if let (Some(s), Some(f)) = (kids.iter().map(|b| b.start).min(), kids.iter().map(|b| b.finish).max()) {
                                 let work = kids.iter().map(|b| b.work).sum();
-                                let cost = kids.iter().map(|b| b.cost).sum::<f64>() + self.tasks[a].fixed_cost;
+                                let overhead = self.tasks[a].baseline_slot(n).and_then(|b| b.summary_fixed_cost)
+                                    .unwrap_or(self.tasks[a].fixed_cost);
+                                let cost = kids.iter().map(|b| b.cost).sum::<f64>() + overhead;
                                 let cost_at_start = kids.iter().map(|b| b.cost_at_start).sum();
                                 let cost_at_end = kids.iter().map(|b| b.cost_at_end).sum();
-                                *self.tasks[a].baseline_slot_mut(n) = Some(Baseline { start: s, finish: f, duration: cal.work_between(s, f), work, cost, cost_at_start, cost_at_end });
+                                *self.tasks[a].baseline_slot_mut(n) = Some(Baseline { summary_fixed_cost: Some(overhead), start: s, finish: f, duration: cal.work_between(s, f), work, cost, cost_at_start, cost_at_end });
                             }
                         }
                     }
@@ -143,6 +153,39 @@ impl Project {
 
     pub fn clear_baseline(&mut self, rows: Option<&[usize]>) {
         self.clear_baseline_n(0, rows);
+    }
+
+    pub(crate) fn restore_summary_overheads(&mut self) {
+        // Old files only saved the aggregate. Infer the original overhead
+        // once, before any child is edited or rebaselined.
+        let inactive = self.inactive_mask();
+        for i in 0..self.tasks.len() {
+            if !self.is_summary(i) {
+                continue;
+            }
+            for n in 0..=10 {
+                let Some(b) = self.tasks[i].baseline_slot(n) else { continue };
+                if b.summary_fixed_cost.is_some() {
+                    continue;
+                }
+                let mut own = b.cost;
+                let mut j = i + 1;
+                let end = self.subtree_end(i);
+                while j < end {
+                    if inactive[i] || !inactive[j] {
+                        if let Some(child) = self.tasks[j].baseline_slot(n) {
+                            own -= child.cost;
+                        }
+                    }
+                    j = self.subtree_end(j);
+                }
+                if let Some(saved) = self.tasks[i].baseline_slot_mut(n) {
+                    // Imported totals are monetary amounts. Remove floating-point
+                    // residue from subtracting the child costs.
+                    saved.summary_fixed_cost = Some((own * 100.0).round() / 100.0);
+                }
+            }
+        }
     }
 
     pub fn clear_baseline_n(&mut self, n: usize, rows: Option<&[usize]>) {

@@ -156,6 +156,9 @@ impl Project {
                 f.dt(&mut b.finish);
                 f.int(&mut b.duration, 0, MAX_MINUTES);
                 f.int(&mut b.work, 0, crate::calendar::MAX_WORK);
+                if let Some(cost) = &mut b.summary_fixed_cost {
+                    f.num(cost, -1e12, 1e12, 0.0);
+                }
                 f.num(&mut b.cost, -1e12, 1e12, 0.0);
             }
             if let Some(r) = t.recurrence.as_mut() {

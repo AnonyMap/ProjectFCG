@@ -314,3 +314,67 @@ fn the_view_draws_in_every_state() {
         assert_eq!(app.columns.len(), tbl.columns().len());
     }
 }
+
+fn nested_budget() -> Project {
+    let mut p = Project::new(dt(1, 5, 8).date());
+    for (name, level, cost) in [("Project", 1, 1000.), ("Phase", 2, 2000.), ("Work", 3, 10000.)] {
+        let i = p.append_task(name);
+        p.tasks[i].outline_level = level;
+        p.tasks[i].fixed_cost = cost;
+    }
+    schedule(&mut p);
+    p.set_baseline(None);
+    p
+}
+
+#[test]
+fn partial_baselines_preserve_nested_overhead_and_historical_costs() {
+    let mut p = nested_budget();
+    p.tasks[0].fixed_cost = 0.;
+    p.tasks[1].fixed_cost = 5000.;
+    schedule(&mut p);
+    let mut p = projectfcg::io::from_json(&projectfcg::io::to_json(&p).unwrap()).unwrap();
+    close(p.project_earned_value().bac, 13000.);
+    close(p.total_earned_value(&p.earned_value_at(dt(1, 30, 17))).bcws, 13000.);
+    p.tasks[2].fixed_cost += 500.;
+    schedule(&mut p);
+    p.set_baseline(Some(&[2]));
+    close(p.tasks[0].baseline.unwrap().cost, 13500.);
+    close(p.tasks[1].baseline.unwrap().cost, 12500.);
+}
+
+#[test]
+fn old_baseline_overhead_is_inferred_before_child_edits() {
+    let mut p = nested_budget();
+    for task in &mut p.tasks {
+        task.baseline.as_mut().unwrap().summary_fixed_cost = None;
+    }
+    p.tasks[1].fixed_cost = 0.;
+    let p = projectfcg::io::from_json(&projectfcg::io::to_json(&p).unwrap()).unwrap();
+    close(p.project_earned_value().bac, 13000.);
+}
+
+#[test]
+fn inactive_subtrees_and_roots_stay_out_of_earned_value() {
+    let mut p = nested_budget();
+    for (row, budget) in [(2, 3000.), (1, 1000.), (0, 0.)] {
+        p.tasks[row].active = false;
+        schedule(&mut p);
+        close(p.project_earned_value().bac, budget);
+        close(p.total_earned_value(&p.earned_value_at(dt(1, 30, 17))).bac, budget);
+        close(p.project_earned_value().cost, budget);
+        p.tasks[row].active = true;
+    }
+}
+
+#[test]
+fn long_weekly_series_reaches_the_final_period() {
+    let (mut p, row) = build(Accrue::Prorated);
+    let finish = dt(1, 5, 8) + chrono::Duration::weeks(850);
+    p.tasks[row].baseline.as_mut().unwrap().finish = finish;
+    let series = p.earned_value_series(EvPeriod::Week);
+    assert!(series.points.len() <= 401);
+    let (last, ev) = series.points.last().unwrap();
+    assert!(*last >= finish);
+    close(ev.bcws, 8000.);
+}

@@ -51,6 +51,7 @@ pub fn from_json(text: &str) -> Result<Project, String> {
     let mut p = env.project;
     // a hand-edited or damaged file: values into range, unique IDs
     p.sanitize();
+    p.restore_summary_overheads();
     p.repair_board();
     p.repair_risks();
     p.repair_system();

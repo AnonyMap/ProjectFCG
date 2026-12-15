@@ -290,3 +290,17 @@ fn tracking_survives_save_and_old_baselines_load() {
     assert_eq!((b.work, b.cost), (0, 0.0));
     assert!(r.tasks[a].baselines.iter().all(|b| b.is_none()));
 }
+
+#[test]
+fn excessive_duration_edits_leave_assignments_unchanged() {
+    let mut p = proj();
+    let a = add(&mut p, "A", "2d");
+    p.set_field_text(a, Field::ResourceNames, "R1[50%],R2").unwrap();
+    p.set_percent_complete(a, 50.).unwrap();
+    schedule(&mut p);
+    let before = projectfcg::io::to_json(&p).unwrap();
+    assert!(p.set_actual_duration(a, i64::MAX).is_err());
+    assert!(p.set_remaining_duration(a, i64::MAX).is_err());
+    schedule(&mut p);
+    assert_eq!(projectfcg::io::to_json(&p).unwrap(), before);
+}

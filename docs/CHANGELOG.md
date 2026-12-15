@@ -2,6 +2,14 @@
 
 What each version added, newest first, with the bugs that reviews and fuzzing found along the way. The [README](../README.md) describes the app as it is now.
 
+## 0.15.2 — Saving, recovery and earned value
+
+- A failed browser open leaves Save pointing at the original file. Each tab keeps its own AutoRecover copy.
+- Save As keeps the project title consistent with the saved file and leaves it unchanged on failure.
+- Earned-value totals exclude inactive work. Baselines preserve summary overhead when costs change or only part of a project is rebaselined.
+- Long earned-value charts sample the full schedule through the final period.
+- The scheduler rejects excessive duration edits and reports when a recurring task cannot find a working day within a year.
+
 ## 0.15.1: 0.15's release, built
 
 0.15.0's release build failed before building anything, because `Cargo.lock` still said 0.14.0 and the release builds with `--locked`. 0.15.1 is the same app with the lock fixed. Pull requests are now checked with `--locked` (`.github/workflows/check.yml`), so this is caught before merging.

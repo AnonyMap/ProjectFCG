@@ -339,6 +339,7 @@ impl Project {
     /// cost of each assignment from `acost`.
     pub(crate) fn earned_value_with(&self, at: NaiveDateTime, acost: &[f64], parents: &[Option<usize>]) -> Vec<EarnedValue> {
         let n = self.tasks.len();
+        let inactive = self.inactive_mask();
         let method = self.settings.eac_method;
         let status = self.status_or_now();
         let past = at < status;
@@ -373,7 +374,7 @@ impl Project {
         // progress, planned over their baseline (and part of their budget)
         for i in (0..n).rev() {
             let t = &self.tasks[i];
-            if t.calc.is_summary && t.fixed_cost != 0.0 {
+            if t.calc.is_summary {
                 let f = if past {
                     match (t.calc.start, t.calc.finish) {
                         (Some(s), Some(e)) => share(&self.calendar, s, e.min(status).max(s), at),
@@ -385,13 +386,17 @@ impl Project {
                 let pct = t.calc.percent_complete * f;
                 ev[i].acwp += t.fixed_cost * pct / 100.0;
                 if let Some(b) = self.ev_baseline_of(i) {
-                    let pv = t.fixed_cost * share(&self.calendar, b.start, b.finish, at);
-                    ev[i].bac += t.fixed_cost;
+                    let overhead = b.summary_fixed_cost.unwrap_or(0.0);
+                    let pv = overhead * share(&self.calendar, b.start, b.finish, at);
+                    ev[i].bac += overhead;
                     ev[i].bcws += pv;
-                    ev[i].bcwp += earned(EvMethod::PercentComplete, t.fixed_cost, pct, 0.0, pv);
+                    ev[i].bcwp += earned(EvMethod::PercentComplete, overhead, pct, 0.0, pv);
                 }
             }
             if let Some(par) = parents[i] {
+                if inactive[i] && !inactive[par] {
+                    continue;
+                }
                 let c = ev[i];
                 let p = &mut ev[par];
                 p.bcws += c.bcws;
@@ -415,7 +420,7 @@ impl Project {
     pub fn total_earned_value(&self, per_task: &[EarnedValue]) -> EarnedValue {
         let mut ev = EarnedValue { eac_method: self.settings.eac_method, ..Default::default() };
         for (i, e) in per_task.iter().enumerate() {
-            if self.parent_of(i).is_none() {
+            if self.tasks[i].active && self.parent_of(i).is_none() {
                 ev.add(e);
             }
         }
@@ -433,7 +438,11 @@ impl Project {
             hi = Some(hi.map_or(f, |h| h.max(f)));
         };
         let mut baselined = false;
+        let inactive = self.inactive_mask();
         for (i, t) in self.tasks.iter().enumerate() {
+            if inactive[i] {
+                continue;
+            }
             if let Some(b) = self.ev_baseline_of(i) {
                 widen(b.start, b.finish);
                 baselined = true;
@@ -446,8 +455,17 @@ impl Project {
         let hi = hi.max(status.min(hi + Duration::days(366)));
         let mut dates = vec![];
         let mut d = period.start_of(lo.date());
-        while d.and_hms_opt(0, 0, 0).unwrap() <= hi && dates.len() < 400 {
+        // Bound the number of evaluations, while retaining the last period.
+        let periods = 1 + match period {
+            EvPeriod::Week => (hi.date() - d).num_days() / 7,
+            EvPeriod::Month => i64::from((hi.year() - d.year()) * 12 + hi.month() as i32 - d.month() as i32),
+        };
+        let stride = (periods + 399) / 400;
+        for index in 1..=periods {
             d = period.next(d);
+            if index % stride != 0 && index != periods {
+                continue;
+            }
             dates.push(d.and_hms_opt(0, 0, 0).unwrap());
         }
         let acost: Vec<f64> = self.calc.assignments.iter().map(|a| a.cost).collect();

@@ -29,6 +29,11 @@ extern "C" {
     fn pfcg_has_handle() -> bool;
     fn pfcg_can_write_quietly() -> bool;
     fn pfcg_forget_handle();
+    fn pfcg_accept_handle(handle: JsValue);
+    fn pfcg_pick_destination(name: &str, kind: &str) -> js_sys::Promise;
+    fn pfcg_write_destination(dest: JsValue, data: &[u8], kind: &str, mime: &str) -> js_sys::Promise;
+    fn pfcg_recovery_key() -> String;
+    fn pfcg_recovery_keys() -> js_sys::Promise;
     fn pfcg_set_title(t: &str);
     fn pfcg_set_dirty(d: bool);
     fn pfcg_open(kind: &str) -> js_sys::Promise;
@@ -55,13 +60,14 @@ pub enum OpenKind {
 }
 
 enum Done {
-    Opened(OpenKind, String, Vec<u8>),
+    Opened(OpenKind, String, Vec<u8>, JsValue),
     /// Saved the project (`as_new`: under a name just picked) at the
     /// edit generation `gen`.
     Saved { name: String, gen: u64, as_new: bool },
     /// Save found no file to write to: ask for one.
     NeedsName,
     Exported(String),
+    BackgroundError(String),
     /// A file dropped onto the page, read.
     Dropped(String, Vec<u8>),
     Cancelled,
@@ -98,14 +104,31 @@ pub struct WebState {
     recovered_gen: Option<u64>,
     changed_at: Option<web_time::Instant>,
     /// A copy found at startup: (file name, when, JSON).
-    pub offer: Option<(String, String, String)>,
+    offer: Option<(String, String, String)>,
+    recovery_keys: Vec<String>,
+    // Original record retained until a recovered plan is safely saved.
+    source: Option<(String, String)>,
 }
 
 impl WebState {
+    fn remove_source(&mut self) {
+        if let Some((key, original)) = self.source.take() {
+            if pfcg_store_get(&key).as_ref() == Some(&original) {
+                pfcg_store_remove(&key);
+            }
+        }
+    }
+
+    fn clear_recovery(&mut self) {
+        pfcg_store_remove(&pfcg_recovery_key());
+        self.remove_source();
+        self.recovered_gen = None;
+    }
+
     /// A different plan is open: AutoRecover starts over, and Save writes
     /// to the browser's file only when the plan came from one.
     pub fn reset_for_new_plan(&mut self, from_file: bool) {
-        self.recovered_gen = None;
+        self.clear_recovery();
         self.changed_at = None;
         if !from_file {
             pfcg_forget_handle();
@@ -113,7 +136,6 @@ impl WebState {
     }
 }
 
-const RECOVER_KEY: &str = "projectfcg.autorecover";
 const PREFS_KEY: &str = "projectfcg.prefs";
 
 impl ProjectFcgApp {
@@ -135,7 +157,8 @@ impl ProjectFcgApp {
                 Ok(v) => {
                     let name = js_sys::Reflect::get(&v, &"name".into()).ok().and_then(|n| n.as_string()).unwrap_or_default();
                     let bytes = js_sys::Reflect::get(&v, &"bytes".into()).map(|b| js_sys::Uint8Array::new(&b).to_vec()).unwrap_or_default();
-                    Done::Opened(kind, name, bytes)
+                    let handle = js_sys::Reflect::get(&v, &"handle".into()).unwrap_or(JsValue::NULL);
+                    Done::Opened(kind, name, bytes, handle)
                 }
                 Err(e) => Done::Failed(format!("Couldn't open the file: {}", js_error(e))),
             };
@@ -209,21 +232,27 @@ impl ProjectFcgApp {
         if self.web.busy {
             return;
         }
-        let Some(bytes) = self.project_bytes() else { return };
         self.web.busy = true;
         self.web.after_save = self.pending.take();
         let gen = self.history.generation();
+        let mut snapshot = self.project.clone();
         let name = format!("{}.{}", self.file_stem(), crate::io::EXTENSION);
-        let p = pfcg_save_as(&name, &bytes, "pfcg", "application/octet-stream");
+        let picker = pfcg_pick_destination(&name, "pfcg");
         wasm_bindgen_futures::spawn_local(async move {
-            let d = match JsFuture::from(p).await {
-                Ok(v) => match v.as_string() {
-                    Some(name) => Done::Saved { name, gen, as_new: true },
-                    None => Done::Cancelled,
-                },
-                Err(e) => Done::Failed(format!("Couldn't save: {}", js_error(e))),
+            let save = async {
+                let dest = JsFuture::from(picker).await.map_err(js_error)?;
+                if dest.is_null() {
+                    return Ok::<_, String>(Done::Cancelled);
+                }
+                let name = js_sys::Reflect::get(&dest, &"name".into()).map_err(js_error)?
+                    .as_string().ok_or("Missing file name")?;
+                Self::apply_file_title(&mut snapshot.title, std::path::Path::new(&name));
+                let json = crate::io::to_json(&snapshot)?;
+                let write = pfcg_write_destination(dest, json.as_bytes(), "pfcg", "application/octet-stream");
+                JsFuture::from(write).await.map_err(js_error)?;
+                Ok(Done::Saved { name, gen, as_new: true })
             };
-            finish(&ctx, d);
+            finish(&ctx, save.await.unwrap_or_else(|e| Done::Failed(format!("Couldn't save: {e}"))));
         });
     }
 
@@ -253,8 +282,11 @@ impl ProjectFcgApp {
         let p = pfcg_save_as(&name, &bytes, kind, mime);
         wasm_bindgen_futures::spawn_local(async move {
             let d = match JsFuture::from(p).await {
-                Ok(v) => v.as_string().map_or(Done::Cancelled, Done::Exported),
-                Err(e) => Done::Failed(format!("Couldn't export: {}", js_error(e))),
+                Ok(v) => match v.as_string() {
+                    Some(name) => Done::Exported(name),
+                    None => return,
+                },
+                Err(e) => Done::BackgroundError(format!("Couldn't export: {}", js_error(e))),
             };
             finish(&ctx, d);
         });
@@ -280,7 +312,7 @@ impl ProjectFcgApp {
             let name = f.path().to_string_lossy().to_string();
             let d = match f.bytes_async().await {
                 Ok(b) => Done::Dropped(name, b),
-                Err(e) => Done::Failed(format!("Couldn't read {name}: {e}")),
+                Err(e) => Done::BackgroundError(format!("Couldn't read {name}: {e}")),
             };
             finish(&ctx, d);
         });
@@ -288,23 +320,22 @@ impl ProjectFcgApp {
 
     /// A dropped file's contents.
     pub fn web_dropped(&mut self, name: String, bytes: Vec<u8>) {
-        pfcg_forget_handle();
-        self.web_open_bytes(name, bytes);
+        self.web_open_bytes(name, bytes, JsValue::NULL);
     }
 
-    fn web_open_bytes(&mut self, name: String, bytes: Vec<u8>) {
+    fn web_open_bytes(&mut self, name: String, bytes: Vec<u8>, handle: JsValue) {
         let text = match String::from_utf8(bytes) {
             Ok(t) => t,
             Err(_) => return self.error(format!("{name} isn't a ProjectFCG or Project XML file.")),
         };
         if name.to_lowercase().ends_with(".xml") {
-            pfcg_forget_handle();
             return self.open_xml_text(&text, &name);
         }
         match crate::io::from_json(&text) {
             Ok(p) => {
                 // the name shows in the title; Save writes back through the
                 // browser's handle (when it gave one), never to this path
+                pfcg_accept_handle(handle);
                 let keep = pfcg_has_handle();
                 self.replace_project(p, Some(PathBuf::from(&name)));
                 if keep {
@@ -328,28 +359,25 @@ impl ProjectFcgApp {
         let done: Vec<Done> = DONE.with(|q| std::mem::take(&mut *q.borrow_mut()));
         for d in done {
             match d {
-                Done::Opened(OpenKind::Project, name, bytes) => {
+                Done::Opened(OpenKind::Project, name, bytes, handle) => {
                     self.web.busy = false;
-                    self.web_open_bytes(name, bytes);
+                    self.web_open_bytes(name, bytes, handle);
                 }
-                Done::Opened(OpenKind::JiraCsv, name, bytes) => {
+                Done::Opened(OpenKind::JiraCsv, name, bytes, _) => {
                     self.web.busy = false;
                     self.start_jira_import_bytes(bytes, &name);
                 }
                 Done::Saved { name, gen, as_new } => {
                     self.web.busy = false;
-                    if as_new && (self.project.title == "Project1" || self.project.title.is_empty()) {
-                        if let Some(stem) = std::path::Path::new(&name).file_stem() {
-                            self.project.title = stem.to_string_lossy().to_string();
-                        }
+                    if as_new && self.history.generation() == gen {
+                        Self::apply_file_title(&mut self.project.title, std::path::Path::new(&name));
                     }
                     let can_reopen = pfcg_has_handle();
                     self.path = can_reopen.then(|| PathBuf::from(&name));
                     // edits made while the browser was writing are still unsaved
                     self.dirty = self.history.generation() != gen;
                     if !self.dirty {
-                        pfcg_store_remove(RECOVER_KEY);
-                        self.web.recovered_gen = None;
+                        self.web.clear_recovery();
                     }
                     self.set_status(if can_reopen {
                         format!("Saved {name}")
@@ -368,6 +396,7 @@ impl ProjectFcgApp {
                     self.pending = after;
                     self.web_save_as();
                 }
+                Done::BackgroundError(e) => self.error(e),
                 Done::Exported(name) => self.set_status(format!("Saved {name}")),
                 Done::Dropped(name, bytes) => self.guarded(PendingAction::OpenBytes(name, bytes), ctx),
                 Done::Cancelled => {
@@ -378,8 +407,7 @@ impl ProjectFcgApp {
                     self.web.busy = false;
                     self.dirty = self.history.generation() != gen;
                     if !self.dirty {
-                        pfcg_store_remove(RECOVER_KEY);
-                        self.web.recovered_gen = None;
+                        self.web.clear_recovery();
                     }
                     self.set_status(format!("AutoSaved {name} at {}", chrono::Local::now().format("%-I:%M %p")));
                 }
@@ -426,49 +454,65 @@ impl ProjectFcgApp {
             return;
         }
         self.web.changed_at = None;
-        self.web.recovered_gen = Some(g);
         let Ok(json) = crate::io::to_json(&self.project) else { return };
         let when = chrono::Local::now().format("%a %-m/%-d %-I:%M %p").to_string();
         let rec = serde_json::json!({ "name": self.file_name(), "when": when, "plan": json }).to_string();
-        if !pfcg_store_set(RECOVER_KEY, &rec) {
+        if pfcg_store_set(&pfcg_recovery_key(), &rec) {
+            self.web.recovered_gen = Some(g);
+            self.web.remove_source();
+        } else {
             self.set_status("AutoRecover: the browser's storage is full, so unsaved work isn't being kept. Save to a file.");
         }
     }
 
     /// At startup: a copy left by a tab that closed without saving.
     pub fn web_find_recovery(&mut self) {
-        let Some(s) = pfcg_store_get(RECOVER_KEY) else { return };
-        let Ok(v) = serde_json::from_str::<serde_json::Value>(&s) else { return pfcg_store_remove(RECOVER_KEY) };
-        let get = |k: &str| v.get(k).and_then(|x| x.as_str()).unwrap_or_default().to_string();
-        self.web.offer = Some((get("name"), get("when"), get("plan")));
+        while let Some(key) = self.web.recovery_keys.pop() {
+            let Some(s) = pfcg_store_get(&key) else { continue };
+            let Ok(v) = serde_json::from_str::<serde_json::Value>(&s) else { continue };
+            let get = |k: &str| v.get(k).and_then(|v| v.as_str()).unwrap_or_default().to_string();
+            self.web.offer = Some((get("name"), get("when"), get("plan")));
+            self.web.source = Some((key, s));
+            break;
+        }
     }
 
     pub fn web_recovery_dialog(&mut self, ctx: &egui::Context) {
-        let Some((name, when, plan)) = self.web.offer.clone() else { return };
-        let (mut restore, mut discard) = (false, false);
+        let Some((name, when, _)) = &self.web.offer else { return };
+        let (mut restore, mut discard, mut later) = (false, false, false);
         super::dialogs::modal(ctx, "web_recover", "Recover unsaved work", 420.0, |ui| {
-            ui.label(format!("'{name}' had changes that weren't saved when its tab closed ({when})."));
+            ui.label(format!("'{name}' has a recovery copy ({when})."));
             ui.label("Recover them? Save them to a file afterwards to keep them.");
             ui.separator();
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                later = ui.button("Later").clicked();
                 discard = ui.button("Discard").clicked();
                 restore = ui.button(egui::RichText::new("Recover").strong()).clicked();
             });
         });
         if restore {
-            self.web.offer = None;
+            let Some((name, _, plan)) = self.web.offer.take() else { return };
             match crate::io::from_json(&plan) {
                 Ok(p) => {
-                    pfcg_forget_handle();
+                    let source = self.web.source.take();
                     self.replace_project(p, None);
+                    self.web.source = source;
                     self.dirty = true;
                     self.set_status(format!("Recovered '{name}': save it to keep it"));
                 }
-                Err(e) => self.error(format!("The recovered copy couldn't be read: {e}")),
+                Err(e) => {
+                    self.web.source = None;
+                    self.error(format!("The recovered copy couldn't be read: {e}"));
+                }
             }
-        } else if discard {
+        } else if discard || later {
             self.web.offer = None;
-            pfcg_store_remove(RECOVER_KEY);
+            if discard {
+                self.web.remove_source();
+            } else {
+                self.web.source = None;
+            }
+            self.web_find_recovery();
         }
     }
 }
@@ -506,11 +550,12 @@ pub fn start() {
             web_sys::console::error_1(&"ProjectFCG: no <canvas id=\"projectfcg\"> on the page".into());
             return;
         };
+        let keys = JsFuture::from(pfcg_recovery_keys()).await.unwrap_or(JsValue::NULL);
         let started = eframe::WebRunner::new()
             .start(
                 canvas,
                 web_options,
-                Box::new(|cc| {
+                Box::new(move |cc| {
                     let mut app = if web_sys::window().and_then(|w| w.location().search().ok()).is_some_and(|s| s.contains("sample")) {
                         ProjectFcgApp::new(super::sample::software_release())
                     } else {
@@ -523,6 +568,9 @@ pub fn start() {
                         app.set_text_size(size);
                     }
                     app.prefs_path = Some(PathBuf::from("browser storage"));
+                    if js_sys::Array::is_array(&keys) {
+                        app.web.recovery_keys = js_sys::Array::from(&keys).iter().filter_map(|v| v.as_string()).collect();
+                    }
                     app.web_find_recovery();
                     Ok(Box::new(app))
                 }),

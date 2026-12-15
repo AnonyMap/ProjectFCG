@@ -56,6 +56,6 @@ The browser enforces the policy, so nothing typed into the app can leave the com
 - File ▸ Exit is hidden, because a page can't close its own tab.
 - An internal error ends the page instead of being recovered in place. AutoRecover is the safety net.
 - Leveling runs in the foreground, so very large plans pause the page while they level.
-- Preferences are kept per browser. Chrome gives every file opened from disk the same storage, so all copies of `ProjectFCG.html` on a computer share their preferences and AutoRecover copy.
-- All tabs share one AutoRecover copy.
+- Preferences are kept per browser. Chrome gives every file opened from disk the same storage, so all copies of `ProjectFCG.html` on a computer share their preferences.
+- Each tab keeps its own AutoRecover copy. At startup, choose **Later** to keep a copy and check the next one. Browsers with Web Locks skip copies belonging to open tabs. Other browsers may also offer those copies.
 - A recovered plan has lost its link to its file, so Save asks where to save it.

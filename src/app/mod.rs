@@ -808,11 +808,8 @@ impl ProjectFcgApp {
         } else {
             path
         };
-        if self.project.title == "Project1" || self.project.title.is_empty() {
-            if let Some(stem) = path.file_stem() {
-                self.project.title = stem.to_string_lossy().to_string();
-            }
-        }
+        let original = self.project.title.clone();
+        Self::apply_file_title(&mut self.project.title, &path);
         match crate::io::save(&self.project, &path) {
             Ok(()) => {
                 self.set_status(format!("Saved {}", path.display()));
@@ -821,8 +818,17 @@ impl ProjectFcgApp {
                 true
             }
             Err(e) => {
+                self.project.title = original;
                 self.error(e);
                 false
+            }
+        }
+    }
+
+    fn apply_file_title(title: &mut String, path: &std::path::Path) {
+        if title == "Project1" || title.is_empty() {
+            if let Some(stem) = path.file_stem() {
+                *title = stem.to_string_lossy().to_string();
             }
         }
     }
@@ -830,6 +836,11 @@ impl ProjectFcgApp {
     /// Run an action that would discard the current project, asking to save
     /// first if needed (Project's "Do you want to save changes?" prompt).
     pub fn guarded(&mut self, action: PendingAction, ctx: &egui::Context) {
+        #[cfg(target_arch = "wasm32")]
+        if self.web.busy {
+            self.set_status("Wait for the current file operation to finish, then try again.");
+            return;
+        }
         if self.dirty {
             self.pending = Some(action);
             self.dialogs.save_prompt = true;

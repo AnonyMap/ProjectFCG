@@ -145,3 +145,14 @@ fn daily_over_weekends_does_not_pile_up() {
     let starts: Vec<_> = p.tasks[1..].iter().map(|t| t.calc.start.unwrap()).collect();
     assert_eq!(starts, vec![dt(1, 9, 8), dt(1, 12, 8)], "Sat and Sun fold into Monday once");
 }
+
+#[test]
+fn recurring_series_requires_a_working_day_before_inserting_tasks() {
+    let mut p = Project::new(d(1, 5));
+    let r = weekly(&p, &[0], RecurEnd::After(6));
+    for day in &mut p.calendar.week {
+        day.clear();
+    }
+    assert!(p.insert_recurring(0, "Weekly", r).is_err());
+    assert!(p.tasks.is_empty());
+}

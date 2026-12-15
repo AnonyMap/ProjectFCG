@@ -218,6 +218,11 @@ impl Project {
                 }
                 day = day.succ_opt().unwrap_or(day);
             }
+            // Exhausting the search does not make the last day workable.
+            // Reject the series before creating unschedulable occurrences.
+            if self.calendar.working_minutes_on(day) == 0 {
+                return Err(format!("No working day found within a year of {d}. Check the project calendar."));
+            }
             if !days.contains(&day) {
                 days.push(day);
             }

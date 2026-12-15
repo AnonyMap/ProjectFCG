@@ -370,6 +370,9 @@ impl Project {
     }
 
     pub fn set_duration(&mut self, row: usize, d: Duration) -> OpResult {
+        if !(0..=crate::duration::MAX_MINUTES).contains(&d.minutes) {
+            return Err("Duration must be between zero and 100 years.".into());
+        }
         if self.is_summary(row) {
             return Err("The duration of a summary task is calculated from its subtasks.".into());
         }

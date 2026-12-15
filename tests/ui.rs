@@ -617,11 +617,14 @@ fn save_and_reopen_via_app() {
     let mut h = three_tasks();
     let dir = std::env::temp_dir().join(format!("projectfcg-ui-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
+    h.app.project.title = "Project1".into();
     let path = dir.join("plan.projectfcg");
     assert!(h.app.save_to(path.clone()));
     assert!(!h.app.dirty);
     let mut h2 = H::blank();
     h2.app.open_path(path.clone());
+    assert_eq!(h.app.project.title, "plan");
+    assert_eq!(h2.app.project.title, h.app.project.title);
     assert_eq!(h2.names(), vec!["Design", "Build", "Test"]);
     assert_eq!(h2.app.path.as_deref(), Some(path.as_path()));
     std::fs::remove_dir_all(&dir).ok();
@@ -2158,4 +2161,16 @@ fn the_search_box_is_optional_and_ctrl_e_still_works() {
     h.frame(vec![]);
     h.key(Key::E, ctrl());
     assert!(h.ctx.memory(|m| m.has_focus(projectfcg::app::item_search::box_id())));
+}
+
+#[test]
+fn failed_save_as_preserves_untitled_project() {
+    let p = projectfcg::model::Project::new(chrono::NaiveDate::from_ymd_opt(2026, 1, 5).unwrap());
+    let mut app = projectfcg::app::ProjectFcgApp::new(p);
+    app.project.title = "Project1".into();
+    app.dirty = true;
+    // Cargo.toml is a regular file, so it cannot contain another file.
+    assert!(!app.save_to(std::path::PathBuf::from("Cargo.toml/Apollo.pfcg")));
+    assert_eq!(app.project.title, "Project1");
+    assert!(app.dirty && app.path.is_none());
 }

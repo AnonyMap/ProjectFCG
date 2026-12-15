@@ -1131,6 +1131,7 @@ pub fn from_xml(xml: &str) -> Result<(Project, Vec<String>), String> {
                 }
                 let (Some(s), Some(f)) = (date_time(bl, "Start"), date_time(bl, "Finish")) else { continue };
                 *t.baseline_slot_mut(n as usize) = Some(Baseline {
+                    summary_fixed_cost: None,
                     start: s,
                     finish: f,
                     duration: dur_minutes(bl, "Duration").unwrap_or(0),
@@ -1286,6 +1287,7 @@ pub fn from_xml(xml: &str) -> Result<(Project, Vec<String>), String> {
         });
     }
     let fixed = p.sanitize();
+    p.restore_summary_overheads();
     if fixed > 0 {
         warnings.push(format!("{fixed} value(s) were out of range (dates outside 1900–2200, impossible numbers) and were brought into range."));
     }

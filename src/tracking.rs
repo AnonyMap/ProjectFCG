@@ -151,11 +151,11 @@ impl Project {
         }
         let actual = self.actual_duration(row);
         let mut d = self.tasks[row].duration;
-        d.minutes = actual + minutes;
+        let total = actual.checked_add(minutes).ok_or("Remaining duration is too large.")?;
+        d.minutes = total;
         if d.minutes != self.tasks[row].duration.minutes {
             self.set_duration(row, d)?;
         }
-        let total = actual + minutes;
         let pct = if total > 0 { actual as f64 / total as f64 * 100.0 } else { 100.0 };
         self.set_percent_complete(row, (pct * 100.0).round() / 100.0)
     }
@@ -281,7 +281,7 @@ impl Project {
     pub fn project_earned_value(&self) -> EarnedValue {
         let mut ev = EarnedValue { eac_method: self.settings.eac_method, ..Default::default() };
         for i in 0..self.tasks.len() {
-            if self.parent_of(i).is_none() {
+            if self.tasks[i].active && self.parent_of(i).is_none() {
                 ev.add(&self.earned_value(i));
             }
         }
@@ -307,8 +307,12 @@ pub(crate) fn compute_tracking(p: &mut Project, acost: &[f64], parents: &[Option
             actual_work[ti] += (a.work as f64 * p.tasks[ti].percent_complete / 100.0).round() as i64;
         }
     }
+    let inactive = p.inactive_mask();
     for i in (0..n).rev() {
         if let Some(par) = parents[i] {
+            if inactive[i] && !inactive[par] {
+                continue;
+            }
             actual_work[par] += actual_work[i];
         }
     }

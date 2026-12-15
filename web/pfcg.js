@@ -38,7 +38,8 @@ function pfcg_has_handle() { return pfcgHandle !== null; }
 // only in answer to a click, so a file that was opened (read permission)
 // waits for its first Save.
 function pfcg_can_write_quietly() { return pfcgHandle !== null && pfcgWritable; }
-function pfcg_forget_handle() { pfcgHandle = null; pfcgWritable = false; }
+function pfcg_accept_handle(handle) { pfcgHandle = handle ?? null; pfcgWritable = false; }
+function pfcg_forget_handle() { pfcg_accept_handle(null); }
 function pfcg_set_title(t) { document.title = t; }
 function pfcg_set_dirty(d) { pfcgDirty = d; }
 
@@ -62,8 +63,9 @@ async function pfcg_open(kind) {
       const [h] = await window.showOpenFilePicker({ id: 'pfcg', types: PFCG_TYPES[kind] || [] });
       const f = await h.getFile();
       const bytes = new Uint8Array(await f.arrayBuffer());
-      if (kind === 'project') { pfcgHandle = /\.pfcg$/i.test(f.name) ? h : null; pfcgWritable = false; }
-      return { name: f.name, bytes };
+      // Rust commits the handle only after parsing the corresponding bytes.
+      const handle = kind === 'project' && /\.pfcg$/i.test(f.name) ? h : null;
+      return { name: f.name, bytes, handle };
     } catch (e) { if (e.name === 'AbortError') return null; throw e; }
   }
   return new Promise((resolve, reject) => {
@@ -72,7 +74,6 @@ async function pfcg_open(kind) {
     i.onchange = async () => {
       const f = i.files[0];
       if (!f) return resolve(null);
-      if (kind === 'project') { pfcgHandle = null; pfcgWritable = false; }
       try { resolve({ name: f.name, bytes: new Uint8Array(await f.arrayBuffer()) }); } catch (e) { reject(e); }
     };
     i.oncancel = () => resolve(null);
@@ -80,19 +81,30 @@ async function pfcg_open(kind) {
   });
 }
 
-// Save As / export. Resolves to the name saved under, or null (cancelled).
-async function pfcg_save_as(name, data, kind, mime) {
-  const bytes = data.slice(); // a copy: the view into wasm memory may not outlive this call
-  if ('showSaveFilePicker' in window) {
-    try {
-      const h = await window.showSaveFilePicker({ id: 'pfcg-' + kind, suggestedName: name, types: PFCG_TYPES[kind] || [] });
-      await pfcg_write(h, bytes);
-      if (kind === 'pfcg') { pfcgHandle = h; pfcgWritable = true; }
-      return h.name;
-    } catch (e) { if (e.name === 'AbortError') return null; throw e; }
+// Pick before serializing so Rust can use the chosen project title.
+async function pfcg_pick_destination(name, kind) {
+  if (!pfcg_can_save_in_place()) return { name };
+  try {
+    const handle = await window.showSaveFilePicker({ id: 'pfcg-' + kind, suggestedName: name, types: PFCG_TYPES[kind] || [] });
+    return { name: handle.name, handle };
+  } catch (e) { if (e.name === 'AbortError') return null; throw e; }
+}
+
+async function pfcg_write_destination({ name, handle }, data, kind, mime) {
+  const bytes = data.slice();
+  if (handle) {
+    await pfcg_write(handle, bytes);
+    if (kind === 'pfcg') { pfcgHandle = handle; pfcgWritable = true; }
+  } else {
+    pfcg_download(name, bytes, mime);
   }
-  pfcg_download(name, bytes, mime);
   return name;
+}
+
+async function pfcg_save_as(name, data, kind, mime) {
+  const bytes = data.slice(); // wasm view expires while the picker is open
+  const dest = await pfcg_pick_destination(name, kind);
+  return dest ? pfcg_write_destination(dest, bytes, kind, mime) : null;
 }
 
 // Save: back to the open file. Resolves to its name, or null when there's
@@ -118,3 +130,29 @@ function pfcg_open_pdf(data, name) {
 function pfcg_store_get(k) { try { return localStorage.getItem(k); } catch (_) { return null; } }
 function pfcg_store_set(k, v) { try { localStorage.setItem(k, v); return true; } catch (_) { return false; } }
 function pfcg_store_remove(k) { try { localStorage.removeItem(k); } catch (_) {} }
+
+// A fresh key even for duplicated tabs. Keep a Web Lock for the tab's
+// lifetime so startup can skip recovery copies still in use.
+const pfcgRecoveryPrefix = 'projectfcg.autorecover';
+const pfcgRecoveryKey = pfcgRecoveryPrefix + '.' + Array.from(crypto.getRandomValues(new Uint32Array(4))).join('-');
+function pfcg_recovery_key() { return pfcgRecoveryKey; }
+
+async function pfcg_recovery_keys() {
+  let live = new Set();
+  try {
+    if (navigator.locks) {
+      navigator.locks.request(pfcgRecoveryKey, () => new Promise(() => {})).catch(() => {});
+      const { held } = await navigator.locks.query();
+      live = new Set(held.map(lock => lock.name));
+    }
+  } catch (_) { /* Storage still works in browsers without Web Locks. */ }
+  const keys = [];
+  try {
+    for (let i = 0; i < localStorage.length; ++i) {
+      const key = localStorage.key(i);
+      if (key && (key === pfcgRecoveryPrefix || key.startsWith(pfcgRecoveryPrefix + '.')) &&
+          key !== pfcgRecoveryKey && !live.has(key)) keys.push(key);
+    }
+  } catch (_) {}
+  return keys;
+}
