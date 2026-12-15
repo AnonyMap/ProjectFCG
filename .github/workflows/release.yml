@@ -25,6 +25,10 @@ on:
         type: choice
         options: [all, linux, windows, macos, web]
         default: all
+      intel_runner:
+        description: Build the universal Mac installer on Intel when Apple Silicon runners are busy
+        type: boolean
+        default: false
       upload:
         description: Upload to the release (no = build and test only)
         type: choice
@@ -135,7 +139,7 @@ jobs:
     if: inputs.only == '' || inputs.only == 'all' || inputs.only == 'macos'
     # macos-14 machines were retired in Nov 2026 (jobs on them were
     # cancelled before starting)
-    runs-on: macos-15
+    runs-on: ${{ inputs.intel_runner && 'macos-15-intel' || 'macos-15' }}
     env:
       MACOSX_DEPLOYMENT_TARGET: "11.0"
     steps:
